@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
-import { createWriteStream, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 
-export const CURRENT_VERSION = '2.2.7'
+export const CURRENT_VERSION = '2.2.10'
 
 export interface UpdateManifest {
   version: string
@@ -29,6 +29,7 @@ export interface CheckUpdateResult {
   changelog?: string[] | string | undefined
   mandatory?: boolean | undefined
   fileSize?: number | undefined
+  sha256?: string | undefined
   error?: string | undefined
 }
 
@@ -81,23 +82,12 @@ export function getCachedUpdate(): CheckUpdateResult {
 }
 
 export function getDownloadStatus(): DownloadProgress {
-  if (currentProgress.status === 'idle') {
-    const fallbackPath = path.join(os.tmpdir(), 'mowan-update', 'Mowan-Agent-Setup.exe')
-    if (existsSync(fallbackPath)) {
-      try {
-        const stat = statSync(fallbackPath)
-        if (stat.size > 10 * 1024 * 1024) {
-          return {
-            status: 'downloaded',
-            pct: 100,
-            downloadedBytes: stat.size,
-            totalBytes: stat.size,
-            filePath: fallbackPath,
-          }
-        }
-      } catch {
-        /* ignore */
-      }
+  if (currentProgress.status === 'downloaded' && (!currentProgress.filePath || !existsSync(currentProgress.filePath))) {
+    currentProgress = {
+      status: 'idle',
+      pct: 0,
+      downloadedBytes: 0,
+      totalBytes: 0,
     }
   }
   return currentProgress
@@ -144,6 +134,7 @@ function fetchSingleUrl(updateUrl: string): Promise<CheckUpdateResult> {
               changelog: manifest.changelog,
               mandatory: Boolean(manifest.mandatory),
               fileSize: manifest.fileSize,
+              sha256: manifest.sha256,
             }
             resolve(result)
           } catch (err) {
@@ -213,14 +204,20 @@ export function startDownload(downloadUrl: string, expectedSha256?: string): voi
     return
   }
 
+  const resolvedSha256 = expectedSha256 ?? cachedCheckResult?.sha256
+  const versionTag = cachedCheckResult?.latestVersion?.replace(/[^a-zA-Z0-9._-]/g, '_')
+  const fileName = versionTag ? `Mowan-Agent-Setup-${versionTag}.exe` : 'Mowan-Agent-Setup.exe'
+
   const tmpDir = path.join(os.tmpdir(), 'mowan-update')
   if (!existsSync(tmpDir)) {
     mkdirSync(tmpDir, { recursive: true })
   }
-  const destPath = path.join(tmpDir, 'Mowan-Agent-Setup.exe')
-  if (existsSync(destPath)) {
-    try { unlinkSync(destPath) } catch { /* ignore */ }
+  for (const entry of readdirSync(tmpDir)) {
+    if (entry.endsWith('.exe')) {
+      try { unlinkSync(path.join(tmpDir, entry)) } catch { /* ignore */ }
+    }
   }
+  const destPath = path.join(tmpDir, fileName)
 
   currentProgress = {
     status: 'downloading',
@@ -284,13 +281,13 @@ export function startDownload(downloadUrl: string, expectedSha256?: string): voi
       res.on('end', () => {
         fileStream.end(() => {
           const computedSha = hash.digest('hex').toLowerCase()
-          if (expectedSha256 && expectedSha256.toLowerCase() !== computedSha) {
+          if (resolvedSha256 && resolvedSha256.toLowerCase() !== computedSha) {
             currentProgress = {
               status: 'error',
               pct: 0,
               downloadedBytes: downloaded,
               totalBytes,
-              error: `SHA-256 verification failed! Expected ${expectedSha256}, got ${computedSha}`,
+              error: `SHA-256 verification failed! Expected ${resolvedSha256}, got ${computedSha}`,
             }
             try { unlinkSync(destPath) } catch { /* ignore */ }
             return
@@ -378,13 +375,29 @@ function launchInstallerAndExit(filePath: string): void {
 }
 
 export function applyAndRestart(): { success: boolean; error?: string } {
-  let filePath = currentProgress.filePath
-  if (!filePath || !existsSync(filePath)) {
-    const fallbackPath = path.join(os.tmpdir(), 'mowan-update', 'Mowan-Agent-Setup.exe')
-    if (existsSync(fallbackPath)) {
-      filePath = fallbackPath
-    } else {
-      return { success: false, error: '安装程序文件不存在或未完成下载' }
+  const filePath = currentProgress.filePath
+  if (currentProgress.status !== 'downloaded' || !filePath || !existsSync(filePath)) {
+    currentProgress = {
+      status: 'idle',
+      pct: 0,
+      downloadedBytes: 0,
+      totalBytes: 0,
+    }
+    return { success: false, error: '安装程序文件不存在或未完成下载' }
+  }
+
+  const expectedSha256 = cachedCheckResult?.sha256
+  if (expectedSha256) {
+    const computedSha = createHash('sha256').update(readFileSync(filePath)).digest('hex').toLowerCase()
+    if (computedSha !== expectedSha256.toLowerCase()) {
+      try { unlinkSync(filePath) } catch { /* ignore */ }
+      currentProgress = {
+        status: 'idle',
+        pct: 0,
+        downloadedBytes: 0,
+        totalBytes: 0,
+      }
+      return { success: false, error: '安装包 SHA-256 校验与最新版本不一致，请重新下载' }
     }
   }
 

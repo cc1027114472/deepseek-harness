@@ -1,4 +1,4 @@
-# Build Mowan-Agent-Setup.exe installer
+﻿# Build Mowan-Agent-Setup.exe installer
 $ErrorActionPreference = "Stop"
 
 Write-Host "======================================================" -ForegroundColor Cyan
@@ -38,8 +38,23 @@ go build -ldflags="-H windowsgui -s -w" -o "$root\installer\installer-base.exe" 
 Pop-Location
 Write-Host "✓ Installer shell built: installer\installer-base.exe" -ForegroundColor Green
 
-# 4. Generate clean flat bundle, obfuscate proprietary code, and pack payload archive
-Write-Host "`n[4/5] Generating hoisted flat bundle and packing archive..." -ForegroundColor Yellow
+# 4. Ensure ptc-runtime-node lib/ is freshly built via tsc (lib/types) + tsdown (lib/index.js + lib/process.js), then generate clean flat bundle, obfuscate proprietary code, and pack payload archive
+Write-Host "`n[4/5] Rebuilding ptc-runtime-node & generating hoisted flat bundle..." -ForegroundColor Yellow
+$ptcPkgDir = "$root\packages\ptc-runtime\ptc-runtime-node"
+$ptcLibDir = "$ptcPkgDir\lib"
+if (Test-Path $ptcLibDir) { Remove-Item -Recurse -Force $ptcLibDir }
+npx tsc -b "$ptcPkgDir\tsconfig.json"
+if ($LASTEXITCODE -ne 0) {
+    throw "tsc -b ptc-runtime-node failed with exit code $LASTEXITCODE"
+}
+npx tsdown --config "$ptcPkgDir\tsdown.config.ts"
+if ($LASTEXITCODE -ne 0) {
+    throw "tsdown ptc-runtime-node failed with exit code $LASTEXITCODE"
+}
+$ptcProcessJs = "$ptcLibDir\process.js"
+if (-not (Test-Path $ptcProcessJs) -or (Test-Path "$ptcLibDir\process-entry.js")) {
+    throw "PTC worker entrypoint $ptcProcessJs is missing or polluted by raw tsc output"
+}
 node "$root\scripts\bundle-flat.mjs"
 node "$root\scripts\obfuscate-flat-bundle.mjs"
 
