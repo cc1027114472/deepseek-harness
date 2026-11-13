@@ -74,8 +74,16 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item', id: 'developer-tools', order: 15, locale: NS,
     inject: (): DeveloperToolsRowInjected => ({
-      hooks: { developerTools: ctx.configForms.developerTools.enabled },
+      hooks: {
+        developerTools: ctx.configForms.developerTools.enabled,
+        restrictedProtocols: ctx.configForms.developerTools.features.restrictedProtocols,
+        presetPicker: ctx.configForms.developerTools.features.presetPicker,
+        trajectoryView: ctx.configForms.developerTools.features.trajectoryView,
+        codeDiff: ctx.configForms.developerTools.features.codeDiff,
+        interactiveHtmlPreview: ctx.configForms.developerTools.features.interactiveHtmlPreview,
+      },
       setEnabled: enabled => ctx.configForms.developerTools.setEnabled(enabled),
+      setFeatureEnabled: (key, enabled) => ctx.configForms.developerTools.setFeatureEnabled(key, enabled),
     }),
   }, DeveloperToolsRow))
   // Last row: every feature-registered preference row orders below 100.

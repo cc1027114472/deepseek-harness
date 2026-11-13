@@ -141,7 +141,10 @@ export function apply(ctx: ClientContext): void {
       const binding = sessionId === undefined ? undefined : ctx.sessions.binding(sessionId)
       const seat = binding === undefined ? unboundSeat : seatFor(binding)
       return {
-        hooks: { agentPresetSeat: seat.store, showPresetPicker: ctx.configForms.developerTools.enabled },
+        hooks: {
+          agentPresetSeat: seat.store,
+          showPresetPicker: ctx.configForms.developerTools.features.presetPicker,
+        },
         load: () => seat.load(),
         select: (id: string) => seat.select(id),
         introduced: () => { seat.introduced() },
@@ -197,7 +200,10 @@ export function apply(ctx: ClientContext): void {
   }
 
   const sectionInjected = (): AgentPresetSectionInjected => ({
-    hooks: { agentPresetSection: section.store, developerTools: ctx.configForms.developerTools.enabled },
+    hooks: {
+      agentPresetSection: section.store,
+      developerTools: ctx.configForms.developerTools.features.presetPicker,
+    },
     load: () => section.load(),
     ...creatorDraft === undefined ? {} : { startCreatorDraft: creatorDraft },
     makeDefault: (id: string) => section.makeDefault(id, captureBlankSessionSync()),

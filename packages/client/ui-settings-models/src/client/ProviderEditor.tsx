@@ -80,6 +80,8 @@ export interface ProviderEditorProps {
   t: (key: keyof typeof en) => string
   /** Disable writes (read-only settings provider). */
   readOnly: boolean
+  /** Expose restricted wire protocols (e.g. Google) when developer mode is enabled. */
+  developerMode?: boolean
   /** Render only the credential field and actions, without provider settings. */
   credentialOnly?: boolean
   /** Require a newly entered credential before this editor can submit. */
@@ -680,7 +682,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                         announced as a choice with no identity. */}
                     {probeApi === undefined ? <option value="">{t('customApiUnset')}</option> : null}
                     {protocols
-                      .filter(choice => choice !== 'google-generative-ai' && choice !== 'google-vertex')
+                      .filter(choice => props.developerMode === true || (choice !== 'google-generative-ai' && choice !== 'google-vertex'))
                       .map(choice => <option key={choice} value={choice}>{protocolLabel(t, choice)}</option>)}
                   </select>
                 </div>

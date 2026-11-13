@@ -87,7 +87,10 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS) as ModelsSectionInjected['t']
   const injected = (): ModelsSectionInjected => ({
     controller,
-    hooks: { snapshot: controller.store },
+    hooks: {
+      snapshot: controller.store,
+      developerTools: ctx.configForms.developerTools.features.restrictedProtocols,
+    },
     operations,
     schema,
     t,

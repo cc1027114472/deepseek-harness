@@ -56,6 +56,7 @@ async function bench() {
   runtime.ctx.provide('configForms', {
     developerTools: {
       enabled: developerTools,
+      features: { trajectoryView: developerTools },
       setEnabled: async (enabled: boolean) => { developerTools.set(enabled) },
     },
     get: () => stubConfigForm().scope,

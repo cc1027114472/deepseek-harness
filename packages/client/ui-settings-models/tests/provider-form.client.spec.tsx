@@ -1455,14 +1455,15 @@ describe('hand-declared providers', () => {
   })
 
   it('names each protocol by its product name and falls back to the identifier of an unknown one', () => {
-    mountCard({ protocols: [...PROTOCOLS, 'google-generative-ai'] })
+    mountCard({ protocols: [...PROTOCOLS, 'google-generative-ai', 'custom-wire'] })
     const protocol = screen.getByLabelText<HTMLSelectElement>(en.customApi)
     const labels = [...protocol.options].map(option => [option.value, option.textContent])
     expect(labels).toEqual([
       ['openai-completions', en.protocolOpenAiCompletions],
       ['openai-responses', en.protocolOpenAiResponses],
       ['anthropic-messages', en.protocolAnthropicMessages],
-      ['google-generative-ai', 'google-generative-ai'],
+      ['google-generative-ai', en.protocolGoogleGenerativeAi],
+      ['custom-wire', 'custom-wire'],
     ])
   })
 

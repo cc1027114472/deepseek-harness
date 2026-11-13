@@ -80,8 +80,16 @@ it('toggles developer tools using the accepted setting and disables duplicate wr
   const setEnabled = vi.fn((enabled: boolean) => new Promise<void>((resolve) => {
     finish = () => { state.set(enabled); resolve() }
   }))
-  render(<DeveloperToolsRow {...kit} t={t} useDeveloperTools={bindSnapshotSelector(state)} setEnabled={setEnabled} />)
-  const toggle = screen.getByRole('switch', { name: 'Developer tools' })
+  const featureHooks = {
+    useRestrictedProtocols: bindSnapshotSelector(state),
+    usePresetPicker: bindSnapshotSelector(state),
+    useTrajectoryView: bindSnapshotSelector(state),
+    useCodeDiff: bindSnapshotSelector(state),
+    useInteractiveHtmlPreview: bindSnapshotSelector(state),
+    setFeatureEnabled: vi.fn(async () => undefined),
+  }
+  render(<DeveloperToolsRow {...kit} t={t} useDeveloperTools={bindSnapshotSelector(state)} setEnabled={setEnabled} {...featureHooks} />)
+  const toggle = screen.getByRole('switch', { name: 'Developer mode' })
   expect(toggle.getAttribute('aria-checked')).toBe('false')
   fireEvent.click(toggle)
   expect(setEnabled).toHaveBeenCalledWith(true)
@@ -213,8 +221,16 @@ describe('SettingsDocumentAction', () => {
 it('reports a failed developer-tool write and allows retry', async () => {
   const state = createSnapshotStore(false)
   const setEnabled = vi.fn().mockRejectedValueOnce(new Error('offline')).mockImplementation(async (enabled: boolean) => { state.set(enabled) })
-  render(<DeveloperToolsRow {...kit} t={t} useDeveloperTools={bindSnapshotSelector(state)} setEnabled={setEnabled} />)
-  const toggle = screen.getByRole('switch', { name: 'Developer tools' })
+  const featureHooks = {
+    useRestrictedProtocols: bindSnapshotSelector(state),
+    usePresetPicker: bindSnapshotSelector(state),
+    useTrajectoryView: bindSnapshotSelector(state),
+    useCodeDiff: bindSnapshotSelector(state),
+    useInteractiveHtmlPreview: bindSnapshotSelector(state),
+    setFeatureEnabled: vi.fn(async () => undefined),
+  }
+  render(<DeveloperToolsRow {...kit} t={t} useDeveloperTools={bindSnapshotSelector(state)} setEnabled={setEnabled} {...featureHooks} />)
+  const toggle = screen.getByRole('switch', { name: 'Developer mode' })
   fireEvent.click(toggle)
   expect((await screen.findByRole('alert')).textContent).toBe('Could not save. Please try again.')
   expect(toggle.hasAttribute('disabled')).toBe(false)

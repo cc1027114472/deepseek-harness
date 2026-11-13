@@ -32,7 +32,9 @@ export function apply(ctx: Context): void {
     {
       name: 'sidebar.right.tab.document', key: HTML_BODY_ID, locale: 'documentHtml',
       inject: (): HtmlBodyInjected => ({
-        hooks: { interactivePreview: ctx.configForms.developerTools.enabled },
+        hooks: {
+          interactivePreview: ctx.configForms.developerTools.features.interactiveHtmlPreview,
+        },
         readRelated: (address, relativePath, signal) => {
           const file = hostFileOf(address)
           return ctx.remote.workspaceFiles.readBytes(file.sessionId, relativePath, { baseFile: file.path }, signal)

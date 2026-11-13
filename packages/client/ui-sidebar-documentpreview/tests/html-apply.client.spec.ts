@@ -32,7 +32,8 @@ describe('HTML registration', () => {
 
   it('registers its dictionary and matching keyed body, and removes all contributions on disposal', async () => {
     const ctx = new Context()
-    ctx.provide('configForms', { developerTools: { enabled: createSnapshotStore(true) } } as never)
+    const enabled = createSnapshotStore(true)
+    ctx.provide('configForms', { developerTools: { enabled, features: { interactiveHtmlPreview: enabled } } } as never)
     // No Session or Tab services are mounted; the global callback must use its file address.
     const registry = new DocumentPreviewRegistry()
     const dictionaries = new Map<string, unknown>()
