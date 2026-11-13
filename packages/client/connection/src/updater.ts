@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 
-export const CURRENT_VERSION = '2.2.10'
+export const CURRENT_VERSION = '2.2.11'
 
 export interface UpdateManifest {
   version: string

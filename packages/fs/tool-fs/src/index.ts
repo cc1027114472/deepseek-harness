@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-user-approval'
-import { applyReadTool, READ_LIMIT, STREAM_MIN_SIZE } from './read.ts'
+import { applyReadTool, READ_DEFAULT_LIMIT, READ_LIMIT, STREAM_MIN_SIZE } from './read.ts'
 import { applyWriteTool } from './write.ts'
 import { applyEditTool } from './edit.ts'
 import { applyReadImageTool } from './read-image.ts'
@@ -23,7 +23,9 @@ export const inject = ['tools', 'fs', 'systemPrompt']
 
 /** Plugin config (all optional — `Config` supplies the defaults). */
 export interface Config {
-  /** Default and maximum number of lines returned by one `read` call. */
+  /** Default number of lines returned by one `read` call when `limit` is omitted (capped by `readLimit`). */
+  readDefaultLimit?: number
+  /** Maximum number of lines accepted by one `read` call. */
   readLimit?: number
   /** Maximum characters returned for a single line before truncation. */
   readMaxLineLength?: number
@@ -34,6 +36,7 @@ export interface Config {
 }
 
 export const Config: z<Config> = z.object({
+  readDefaultLimit: z.number(),
   readLimit: z.number().default(READ_LIMIT),
   readMaxLineLength: z.number().default(READ_MAX_LINE_LENGTH),
   readMaxBytes: z.number().default(READ_MAX_BYTES),
@@ -41,7 +44,7 @@ export const Config: z<Config> = z.object({
 })
 
 /** The shape after schemastery applied the defaults. */
-type ResolvedConfig = Required<Config>
+type ResolvedConfig = Required<Omit<Config, 'readDefaultLimit'>> & Pick<Config, 'readDefaultLimit'>
 
 /** Every read cap counts lines/chars/bytes — a positive integer, or windowing arithmetic misbehaves silently. */
 function assertPositiveInteger(name: string, value: number): void {
@@ -55,6 +58,13 @@ export function apply(ctx: Context, config: Config): void {
   // schemastery (Config) has already filled every defaulted field.
   const resolved = config as ResolvedConfig
   assertPositiveInteger('readLimit', resolved.readLimit)
+  if (resolved.readDefaultLimit !== undefined) {
+    assertPositiveInteger('readDefaultLimit', resolved.readDefaultLimit)
+    if (resolved.readDefaultLimit > resolved.readLimit) {
+      throw new Error('tool-fs: readDefaultLimit must be less than or equal to readLimit')
+    }
+  }
+  const readDefaultLimit = resolved.readDefaultLimit ?? Math.min(READ_DEFAULT_LIMIT, resolved.readLimit)
   assertPositiveInteger('readMaxLineLength', resolved.readMaxLineLength)
   assertPositiveInteger('readMaxBytes', resolved.readMaxBytes)
   assertPositiveInteger('readStreamMinSize', resolved.readStreamMinSize)
@@ -62,10 +72,11 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: 'tools:concurrency',
     order: 99,
-    text: 'When multiple read-only or informational actions are needed and do not depend on each other (such as inspecting several known files, reading targeted slices around search matches, or querying environment facts), issue those tool calls together in parallel within a single response turn instead of sequentially across multiple turns. Do NOT read files one by one when candidate paths or locations are already identified. For broad exploration, search first (e.g. glob/grep) to narrow down candidates, then read relevant slices concurrently with targeted offset/limit rather than dumping entire large files. Before issuing parallel calls, summarize the intent concisely in 1–2 brief narration sentences in the user\'s language (strictly match the user\'s input language; if the user spoke Chinese, narrate in Chinese).',
+    text: 'When multiple read-only or informational actions are needed and do not depend on each other (such as inspecting several known files, reading targeted slices around search matches, or querying environment facts), issue those tool calls together in parallel within a single response turn instead of sequentially across multiple turns. Do NOT read files one by one when candidate paths or locations are already identified. When symbols or keywords are known or files are large, search first with grep/glob to locate target paths and line numbers, then read relevant slices concurrently with targeted offset and limit (e.g. 100–250 lines) instead of dumping whole large files. Before a batch of parallel read/search calls, give one brief 1–2 sentence intent narration in the user\'s language.',
   })
 
   applyReadTool(ctx, {
+    defaultLimit: readDefaultLimit,
     limit: resolved.readLimit,
     maxLineLength: resolved.readMaxLineLength,
     maxBytes: resolved.readMaxBytes,

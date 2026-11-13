@@ -251,8 +251,8 @@ const SDK_INSTRUCTIONS = `## Writing code for run_code
 
 \`run_code\` takes two required arguments: \`code\` (async TypeScript function body) and \`description\` (short UI label).
 Inside the function:
-- Never use \`import\`/\`export\` (async function body). Reach all tools on \`tools\`.
-- Call tools via \`await tools.name(args)\` (JSON object args). Bound searches (timeout 30s).
+- Never use \`import\`/\`export\` (runs inside an async function body); reach registered tools on \`tools\`.
+- Call tools via \`await tools.name(args)\` (single plain JSON object matching the schema). Narrow paths/patterns on broad directories (\`node_modules\`, \`.git\`) to stay within tool \`timeoutMs\`.
 - Concurrent read-only calls may run via \`await Promise.all([...])\`.
 - Return values via \`return <result>\` (lossless JSON). Tool failures reject with \`ToolCallError\`.`
 

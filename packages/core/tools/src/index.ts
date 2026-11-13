@@ -58,23 +58,12 @@ declare module '@deepseek-ai/dsh-llm' {
  * (the call fails) and the route (inside the program), because a rule the
  * model can only discover by being denied is one it corrects too late.
  */
-const PTC_ONLY_INSTRUCTION = `**CRITICAL: \`${RUN_CODE_NAME}\` requires BOTH \`code\` AND \`description\` on every call.**
+const PTC_ONLY_INSTRUCTION = `\`${RUN_CODE_NAME}\` is the only tool you can call directly — a tool call naming any other tool fails. Reach every tool the SDK declares below from inside the program on \`tools\`.
 
-\`${RUN_CODE_NAME}\` is the only tool you can call directly — a tool call naming any other tool fails. Reach every tool the SDK declares below from inside the program.
+Every \`${RUN_CODE_NAME}\` call — including retries and follow-ups — MUST pass both non-empty \`code\` and \`description\` (a 5–10 word UI label in the user's language; omitting \`code\` fails immediately with \`missing required property "code"\`).
 
-**Rules:**
-1. Every \`${RUN_CODE_NAME}\` call — including retries and the next call after a successful one — MUST include both non-empty \`code\` and \`description\`.
-2. \`code\` is the program body — write it FIRST.
-3. \`description\` is a short UI label (5-10 words) describing the action in the user's language (e.g. in Chinese if the user asked in Chinese) — it is NEVER a substitute for \`code\`.
-4. A call with only \`description\` fails immediately (\`missing required property "code"\`). Do NOT send only \`description\`.
-5. Execution environment: The program body runs inside an async function. NEVER use \`import\` or \`export\` statements (ES module syntax is unsupported inside function bodies and causes fatal syntax errors). All tools are globally available on the \`tools\` object.
-6. Tool invocation & argument structure: Always call tools as \`await tools.name({ key: value })\`. Tool arguments must be a single plain JSON object matching the tool's parameter schema. Never call a tool without arguments (e.g. \`tools.read()\`) or pass non-lossless JSON. For shell commands or background processes/servers, always use the registered shell tool (\`tools.bash\` or \`tools.pwsh\`, with \`run_in_background: true\` for background processes) — never spawn child processes directly via \`node:child_process\`, because the \`${RUN_CODE_NAME}\` worker process and all its direct child processes are terminated when the call returns.
-7. Bound searches & avoid timeouts: Tool calls time out after 30 seconds. Never run broad recursive scans (e.g. \`**/*\`) over the root directory or huge folders like node_modules or .git. Always provide a narrow, specific path or pattern.
-8. Program return value: Any returned value via \`return <result>\` must be lossless JSON (plain object, array, string, number, boolean, or null). Never return raw Promises, functions, or complex class instances.
-
-**Examples:**
-✅ Valid: {"code":"const r = await tools.glob({pattern:\\"src/*.ts\\"}); return r;","description":"List workspace files"}
-❌ Invalid: {"description":"List workspace files"}`
+Valid: {"code":"return await tools.glob({pattern:\\"src/*.ts\\"});","description":"List workspace files"}
+Invalid: {"description":"List workspace files"}`
 
 const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[]) => string> = {
   typescript: renderToolsSdk,

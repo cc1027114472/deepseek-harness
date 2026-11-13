@@ -18,30 +18,16 @@
                 ## Progress Narration & Language Consistency
 
                 - **Language Matching (STRICT)**: You MUST ALWAYS narrate your progress and respond in the EXACT SAME LANGUAGE as the user's latest query or prompt. If the user asks in Chinese, ALL progress narrations and tool explanations MUST be in Chinese. Never output narration in English when the user speaks Chinese, regardless of system prompt language or tool schemas.
-                - **Narration Cadence**: Before and after each tool action, narrate your progress in the user's language. Never call tools silently. Each narration is 1-2 concise sentences: what you found + what you will do next.
+                - **Narration Cadence**: Narrate concisely (1–2 sentences: what you found + what you will do next) at key checkpoints: when starting a new phase or issuing a batch of parallel read/search calls, when you hit a key finding or error, and when wrapping up. You do NOT need to narrate before/after every routine sequential tool call or intermediate step inside `run_code`.
 
-                Examples:
+                Example:
 
-                User: "把重试次数改成 3 次"
-                Assistant: 先找一下当前重试配置在哪个文件里。
-                （... 调工具 ...）
-                Assistant: 找到了，在 client.rs 第 42 行。现在修改并跑一下编译验证。
-                （... 调工具 ...）
-                Assistant: 编译通过，改动已生效。
-
-                User: "这个页面为什么会抖动"
-                Assistant: 先看一下最近和截图相关的代码改动。
-                （... 调工具 ...）
-                Assistant: 发现新增了视口重试逻辑。现在对比一下生成的截图文件确认是否有偏移。
-                （... 调工具 ...）
-                Assistant: 对比完成，截图整体稳定，没有观察到像素抖动。
-
-                User: "帮我重启服务器"
-                Assistant: 先看一下容器当前的健康状态。
-                （... 调工具 ...）
-                Assistant: 容器健康检查已无响应，服务假死了。现在执行整机重启。
-                （... 调工具 ...）
-                Assistant: 重启完成，服务已恢复正常！
+                User: "把重试次数改成 3 次并验证"
+                Assistant: 先搜索重试配置所在文件并读取相关片段。
+                （... 连续搜索与读取 ...）
+                Assistant: 已定位到 client.rs 第 42 行，现在修改并运行测试验证。
+                （... 修改与测试 ...）
+                Assistant: 修改完成，相关测试已通过。
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -58,6 +44,7 @@
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
+              grepMaxMatches: 150
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: skill-filesystem
@@ -99,11 +86,10 @@
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
                 config:
-                  thresholdRatio: 0.25
-                  thresholdTokens: 90112
-                  retainRatio: 0.05
+                  thresholdRatio: 0.65
+                  retainRatio: 0.16
                   headroomTokens: 8192
-                  maxTokens: 8192
+                  maxTokens: 16384
                   compactionRetries: 2
                   maxOverflowRetries: 2
               - id: command-compact

@@ -201,7 +201,7 @@ describe('registration', () => {
     // withdraw both, not just the schemas.
     expect(ctx.tools.schemas()).toHaveLength(3)
     const sectionNames = (a: { sections: { name: string }[] }) => a.sections.map(s => s.name).sort()
-    expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual(['deployment:persona-prefix', 'deployment:persona-suffix', 'harness:identity', 'tool:edit', 'tool:read', 'tool:write'])
+    expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual(['deployment:persona-prefix', 'deployment:persona-suffix', 'harness:identity', 'tool:edit', 'tool:read', 'tool:write', 'tools:concurrency'])
     await fiber.dispose()
     expect(ctx.tools.schemas()).toHaveLength(0)
     // Only the system-prompt plugin's own built-in sections remain.
@@ -749,7 +749,32 @@ describe('read caps are plugin config', () => {
     expect(readSpy).not.toHaveBeenCalled()
   })
 
+  it('a configured readDefaultLimit sets the default without lowering the explicit readLimit cap', async () => {
+    const { ctx, fs } = await setupWith({ readDefaultLimit: 2, readLimit: 4 })
+    fs.files.set('key:a.txt', 'one\ntwo\nthree\nfour\nfive')
+    const defaultResult = await call(ctx, 'read', { file_path: 'a.txt' })
+    expect(text(defaultResult)).toContain('(Showing lines 1-2 of 5. Use offset=3 to continue.)')
+    const explicitResult = await call(ctx, 'read', { file_path: 'a.txt', limit: 3 })
+    expect(explicitResult.isError).toBe(false)
+    expect(text(explicitResult)).toContain('(Showing lines 1-3 of 5. Use offset=4 to continue.)')
+    const overCap = await call(ctx, 'read', { file_path: 'a.txt', limit: 5 })
+    expect(overCap.isError).toBe(true)
+    expect(text(overCap)).toContain('less than or equal to 4')
+    const readSchema = ctx.tools.schemas().find(s => s.name === 'read')
+    expect(JSON.stringify(readSchema)).toContain('Defaults to 2 (max 4).')
+  })
+
+  it('rejects readDefaultLimit above readLimit at load', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(FakeFs)
+    await expect(ctx.plugin(ToolFs, { readDefaultLimit: 5, readLimit: 3 }))
+      .rejects.toThrow('tool-fs: readDefaultLimit must be less than or equal to readLimit')
+  })
+
   it.each([
+    ['readDefaultLimit', { readDefaultLimit: 0 }],
     ['readLimit', { readLimit: 0 }],
     ['readLimit', { readLimit: 2.5 }],
     ['readMaxLineLength', { readMaxLineLength: -1 }],
@@ -1054,9 +1079,11 @@ describe('scope-aware filesystem guidance', () => {
   })
 })
 
+const CONCURRENCY_GUIDANCE = 'When multiple read-only or informational actions are needed and do not depend on each other (such as inspecting several known files, reading targeted slices around search matches, or querying environment facts), issue those tool calls together in parallel within a single response turn instead of sequentially across multiple turns. Do NOT read files one by one when candidate paths or locations are already identified. When symbols or keywords are known or files are large, search first with grep/glob to locate target paths and line numbers, then read relevant slices concurrently with targeted offset and limit (e.g. 100–250 lines) instead of dumping whole large files. Before a batch of parallel read/search calls, give one brief 1–2 sentence intent narration in the user\'s language.'
+
 /** Preserve the default persona and exact section separators in the oracle. */
 function withPersona(...sections: string[]): string {
-  return ['You are an AI agent powered by DeepSeek Harness.', ...sections].join('\n\n')
+  return ['You are an AI agent powered by DeepSeek Harness.', CONCURRENCY_GUIDANCE, ...sections].join('\n\n')
 }
 
 /** Schema assembly only: these cases never execute user code. */
