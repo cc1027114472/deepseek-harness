@@ -166,8 +166,13 @@ function failureGuidance(
     return `${escalation}\nHint: For long commands or builds, pass a larger \`timeoutMs\` or use \`tools.pwsh({ command, description, run_in_background: true })\` + \`tools.job_output\`; for \`glob\`/\`grep\` on large repositories, narrow \`path\` to a subdirectory.`
   }
   if (error.kind !== 'exception') return escalation
-  if (/Expected a semicolon|Expected ';', '\}' or <eof>|Unexpected token/i.test(error.message) && code.includes('`')) {
-    return `${escalation}\nHint: For long text, Markdown, or scripts, call \`await tools.write({ file_path, content })\` instead of embedding large template literals.`
+  if (/Expected a semicolon|Expected ';', '\}' or <eof>|Expected ',', got|Unterminated|Unexpected token/i.test(error.message)) {
+    if (!code.includes('`') && runtime.language === 'typescript' && /^\s*#\s|"""|'''|(?:^|[=(,:[{\s])[rfRF]['"]/m.test(code)) {
+      return `${escalation}\nHint: \`run_code\` expects an async TypeScript/JavaScript function body, not Python — do not use Python comments (\`#\`), triple quotes (\`"""\`), or \`r'...'\` raw strings. Write Python scripts via \`tools.write({ file_path, content })\` and run them with \`tools.pwsh\` / \`tools.bash\`.`
+    }
+    if (code.includes('`') || /Expected ',', got|Unterminated/i.test(error.message)) {
+      return `${escalation}\nHint: For long text, Markdown, or scripts, call \`await tools.write({ file_path, content })\` instead of embedding large strings, arrays, or template literals in \`run_code\`.`
+    }
   }
   if (/octal escape|Expected unicode escape/i.test(error.message)) {
     return `${escalation}\nHint: In TypeScript/JavaScript strings, escape Windows backslashes ("C:\\\\Users") or use forward slashes ("C:/Users").`

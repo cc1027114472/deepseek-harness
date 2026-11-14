@@ -2520,7 +2520,54 @@ describe('per-program execution controls', () => {
       const limitResult = await execute({ code: 'await Promise.all(items.map(i => tools.subagent(i)))' })
       expect(JSON.stringify(limitResult.content)).toContain('Background subagent <id> finished')
       expect(JSON.stringify(limitResult.content)).toContain('already running in the background')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: "Expected ';', '}' or <eof>" },
+      })
+      const pyBlockResult = await execute({ code: '# script\nscript = """\nprint(1)\n"""' })
+      expect(JSON.stringify(pyBlockResult.content)).toContain('not Python')
+      expect(JSON.stringify(pyBlockResult.content)).toContain('tools.write({ file_path, content })')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: 'Expected a semicolon' },
+      })
+      const pyRawResult = await execute({ code: "const detailPath = r'G:\\out\\a.txt'" })
+      expect(JSON.stringify(pyRawResult.content)).toContain('not Python')
+
+      const plainSyntaxResult = await execute({ code: 'const x = ;' })
+      expect(JSON.stringify(plainSyntaxResult.content)).not.toContain('Hint:')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: "Expected ',', got ')'" },
+      })
+      const commaResult = await execute({ code: "const lines = ['a' 'b']" })
+      expect(JSON.stringify(commaResult.content)).toContain('tools.write({ file_path, content })')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: 'Unterminated regexp literal' },
+      })
+      const unterminatedResult = await execute({ code: 'const rx = /abc' })
+      expect(JSON.stringify(unterminatedResult.content)).toContain('tools.write({ file_path, content })')
     } finally { await ctx.fiber.dispose() }
+    const pyState = await setup({ runtime: { language: 'python' } })
+    try {
+      pyState.runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: 'Expected a semicolon' },
+      })
+      const pyRuntimeResult = await pyState.tools.execute({
+        callId: ToolCallId('py-syntax'),
+        name: RUN_CODE_NAME,
+        arguments: { code: '# comment\nx = 1', description: 'Run python' },
+        agent: pyState.agent,
+        signal: testToolSignal,
+      })
+      expect(JSON.stringify(pyRuntimeResult.content)).not.toContain('not Python')
+    } finally { await pyState.ctx.fiber.dispose() }
   })
 
   it('appends declared parameter hints when a PTC subtool fails schema validation', async () => {
