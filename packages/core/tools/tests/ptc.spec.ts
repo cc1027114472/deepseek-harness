@@ -2442,6 +2442,15 @@ describe('per-program execution controls', () => {
       expect(JSON.stringify(aclResult.content)).toContain('sandbox escalation approves this complete program')
       expect(JSON.stringify(aclResult.content)).toContain('sandbox_permissions: \\"danger-full-access\\"')
       expect(JSON.stringify(aclResult.content)).toContain('non-empty `justification`')
+      expect(JSON.stringify(aclResult.content)).toContain('top-level arguments on `run_code` itself')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: 'ToolCallError: SetNamedSecurityInfoW failed (Win32 5): grantWrite(H:\\repo)' },
+      })
+      const nestedAclResult = await execute({ code: 'return await tools.pwsh({ command: "pwd", description: "pwd" })' })
+      expect(JSON.stringify(nestedAclResult.content)).toContain('nested `tools.*` call hit Windows sandbox ACL startup failure')
+      expect(JSON.stringify(nestedAclResult.content)).toContain('inner `tools.pwsh` / `tools.bash` call')
 
       runtime.behavior = async () => ({
         logs: [],

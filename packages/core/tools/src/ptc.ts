@@ -148,7 +148,7 @@ function escalationGuidance(
   const cause = denied.aclStartupDenied
     ? `Windows sandbox startup ACL setup failed under \`${effectiveMode}\`; repeating \`${effectiveMode}\` will fail again`
     : `An operation was denied by the \`${effectiveMode}\` file sandbox`
-  return `${base}\nHint: ${cause}. To ask the user to approve wider access, retry \`run_code\` with ${targetHint} AND a non-empty \`justification\`.`
+  return `${base}\nHint: ${cause}. To ask the user to approve wider access, pass ${targetHint} AND a non-empty \`justification\` as top-level arguments on \`run_code\` itself (NOT inside \`code\` on \`tools.*\` calls).`
 }
 
 function failureGuidance(
@@ -182,6 +182,9 @@ function failureGuidance(
   }
   if (/subagent limit reached|active child limit/i.test(error.message)) {
     return `${escalation}\nHint: Active subagent limit reached. Any earlier \`tools.subagent\` calls in this \`run_code\` that returned before the error are already running in the background (even if \`Promise.all\` aborted). Stop spawning in this turn, wait for \`Background subagent <id> finished\` notices (a child \`send_message\` report alone does not free a slot), then batch remaining delegations within the available slots.`
+  }
+  if (/SetNamedSecurityInfoW|grantWrite/i.test(error.message)) {
+    return `${escalation}\nHint: A nested \`tools.*\` call hit Windows sandbox ACL startup failure; repeating the standing sandbox mode will fail again. Escalating \`run_code\` alone does not widen nested tools — pass \`sandbox_permissions: "danger-full-access"\` AND a non-empty \`justification\` directly on that inner \`tools.pwsh\` / \`tools.bash\` call.`
   }
   return escalation
 }
