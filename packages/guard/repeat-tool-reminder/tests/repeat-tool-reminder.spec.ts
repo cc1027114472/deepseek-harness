@@ -406,4 +406,76 @@ describe('config validation fails loud', () => {
     const ctx2 = await spine()
     await expect(ctx2.plugin(RepeatToolGuard, { argumentsPreviewChars: 12.5 })).rejects.toThrow(/argumentsPreviewChars/)
   })
+
+  it('rejects a negative or fractional incompleteTurnMaxContinuations', async () => {
+    const ctx = await spine()
+    await expect(ctx.plugin(RepeatToolGuard, { incompleteTurnMaxContinuations: -1 })).rejects.toThrow(/incompleteTurnMaxContinuations/)
+    const ctx2 = await spine()
+    await expect(ctx2.plugin(RepeatToolGuard, { incompleteTurnMaxContinuations: 1.5 })).rejects.toThrow(/incompleteTurnMaxContinuations/)
+  })
+})
+
+describe('incomplete-turn continuation guard', () => {
+  it('steers and continues the turn when assistant stops on Chinese or English deferred-action prose', async () => {
+    const ctx = await harness({ incompleteTurnMaxContinuations: 2 })
+    const adapter = new MockAdapter([
+      textResponse('为了确认编译进度，我将先查看一下 backend_rebuild.log 的内容。'),
+      toolCallResponse('c1', 'probe', {}),
+      textResponse('Let me check the scripts directory next.'),
+      toolCallResponse('c2', 'other', {}),
+      textResponse('修改完成，相关测试已通过。'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('cont-1'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'check progress' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+
+    expect(adapter.requests).toHaveLength(5)
+    const steered = reminders(agent)
+    expect(steered).toHaveLength(2)
+    expect(steered[0]!.source).toEqual({ kind: 'repeat-tool-reminder', form: 'notice', summary: 'continue turn 1 (1/2)' })
+    expect(steered[1]!.source).toEqual({ kind: 'repeat-tool-reminder', form: 'notice', summary: 'continue turn 1 (2/2)' })
+  })
+
+  it('caps continuations per turn and resets on the next turn', async () => {
+    const ctx = await harness({ incompleteTurnMaxContinuations: 1 })
+    const adapter = new MockAdapter([
+      textResponse('现在我将深入 rebuild-chromium 目录查看 README。'),
+      textResponse('我将继续检查 scripts 目录。'),
+      textResponse('我将先查看日志。'),
+      textResponse('总结如下：一切正常。'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('cont-cap'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 't1' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(2)
+
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 't2' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(4)
+  })
+
+  it('does not steer on questions, completed answers, or when disabled', async () => {
+    const ctx = await harness({ incompleteTurnMaxContinuations: 2 })
+    const adapter = new MockAdapter([
+      textResponse('   '),
+      textResponse('接下来我将启动编译，你是否同意？'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('cont-q'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'empty' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(2)
+
+    const ctxOff = await harness({ incompleteTurnMaxContinuations: 0 })
+    const adapterOff = new MockAdapter([textResponse('我将先查看一下目录。')])
+    ctxOff.llm.registerAdapter(['mock'], adapterOff)
+    const agentOff = await ctxOff.agentLoop.create(SessionId('cont-off'), { provider: 'mock', model: 'mock' })
+    agentOff.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await waitForIdle(ctxOff, agentOff)
+    expect(adapterOff.requests).toHaveLength(1)
+  })
 })

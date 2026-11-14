@@ -1115,8 +1115,9 @@ describe('ModelsSection', () => {
     const { face } = scriptedFace()
     const bare: SettingsNamespaceView = {
       ns: 'llm-mowan',
-      schema: JSON.parse(JSON.stringify(DeepSeekConfig.toJSON())) as unknown,
+      schema: JSON.parse(JSON.stringify(DeepSeekConfig.toJSON())) as SettingsNamespaceView['schema'],
       value: {},
+      autoGenerate: true,
       applies: 'live',
       secrets: [],
       revision: 0,
@@ -1156,8 +1157,9 @@ describe('ModelsSection', () => {
     }) as never
     const bare: SettingsNamespaceView = {
       ns: 'llm-mowan',
-      schema: JSON.parse(JSON.stringify(DeepSeekConfig.toJSON())) as unknown,
+      schema: JSON.parse(JSON.stringify(DeepSeekConfig.toJSON())) as SettingsNamespaceView['schema'],
       value: {},
+      autoGenerate: true,
       applies: 'live',
       secrets: [],
       revision: 0,

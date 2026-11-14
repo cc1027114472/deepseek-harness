@@ -41,7 +41,8 @@ kind: "package-reference"
     thresholds: [3, 5, 8]        # remind at 3, 5, and 8 consecutive repeats
     include: []                  # track every tool; list patterns to track only some
     exclude: [todo_write]        # never track these tools
-    argumentsPreviewChars: 500   # cap on arguments shown in the detailed reminder
+    argumentsPreviewChars: 500          # cap on arguments shown in the detailed reminder
+    incompleteTurnMaxContinuations: 2   # max auto-continues per turn on deferred-action prose (0 disables)
 ```
 
 | 字段 | 默认值 | 含义 |
@@ -50,6 +51,7 @@ kind: "package-reference"
 | `include` | `[]` | 只跟踪这些工具；空表示所有工具 |
 | `exclude` | `[]` | 绝不跟踪这些工具；对它们的调用既不计数也不重置 |
 | `argumentsPreviewChars` | `500` | 详细提醒中显示多少字符的重复参数 |
+| `incompleteTurnMaxContinuations` | `2` | 单轮在“预告下一步但未调工具”处停下时的最大自动续跑次数（`0` 为关闭） |
 
 无效配置会在启动时以清晰错误失败——空的 `thresholds` 列表、小于 2 的重复次数或重复值——绝不会静默改变行为。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-repeat-tool-reminder)记录每个受支持的值。
 

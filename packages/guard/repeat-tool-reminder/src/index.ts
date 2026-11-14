@@ -47,6 +47,12 @@ export interface Config {
    * always compares the FULL canonical string).
    */
   argumentsPreviewChars?: number
+  /**
+   * Maximum automatic continuations per turn when an assistant stops with
+   * deferred-action prose ("I will check…") and zero tool calls (`0` disables,
+   * default `2`).
+   */
+  incompleteTurnMaxContinuations?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -54,6 +60,7 @@ export const Config: z<Config> = z.object({
   include: z.array(z.string()).default([]),
   exclude: z.array(z.string()).default([]),
   argumentsPreviewChars: z.number().default(500),
+  incompleteTurnMaxContinuations: z.number().default(2),
 })
 
 /**
@@ -72,6 +79,47 @@ const GENTLE_REMINDER =
   + 'Carefully analyze the previous result before calling again: if the task is '
   + 'not complete, try a different approach or different arguments instead of '
   + 'repeating the call.'
+
+const CONTINUE_DEFERRED_ACTION_PROMPT =
+  'You just described your next action without emitting a tool call, which '
+  + 'would end the turn prematurely. Execute that next action immediately with '
+  + 'the appropriate tool call in this step instead of replying with prose only.'
+
+const USER_QUESTION_OR_STOP_PATTERN = new RegExp([
+  '[?？]$',
+  '请确认|请告知|请提供|是否同意|是否希望|需要我.*吗|如你需要|随时告诉我',
+  '无法继续|抱歉|已完成|修改完成|已通过|总结如下',
+  'please confirm|please provide|would you like|let me know if|should i proceed',
+].join('|'), 'i')
+
+const DEFERRED_ACTION_PATTERN = new RegExp([
+  '(?:我将|我先|现在我将|接下来我将|下面我将|随后我将|马上|立刻|让我先|我来)'
+  + '(?:先|再|去|开始|继续)?'
+  + '(?:查看|检查|读取|列出|搜索|排查|确认|执行|运行|修改|编辑|写入|深入|进入|分析|定位|对比|验证|测试|启动|调用)',
+  "(?:^|[\\s.!?])(?:let me|i will|i'll|next,?\\s+i(?:'ll| will)|now i(?:'ll| will))"
+  + '\\s+(?:check|read|list|search|inspect|run|execute|look|open|examine|verify|test|edit|update)\\b',
+].join('|'), 'i')
+
+/** Return whether the trailing paragraph announces an immediate tool action without finishing or asking the user. */
+function looksLikeDeferredAction(text: string): boolean {
+  const lastParagraph = text.split(/\n+/).map(part => part.trim()).filter(Boolean).at(-1) ?? ''
+  if (!lastParagraph || USER_QUESTION_OR_STOP_PATTERN.test(lastParagraph)) return false
+  return DEFERRED_ACTION_PATTERN.test(lastParagraph)
+}
+
+/** Extract the final assistant text of `turn` at `agent/turn-stopping`. */
+function lastAssistantText(agent: Agent, turn: number): string {
+  let text = ''
+  for (const event of agent.session.snapshotEvents()) {
+    if (event.type === 'assistant/message' && event.data.turn === turn) {
+      text = event.data.message.content
+        .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
+        .map(block => block.text)
+        .join('')
+    }
+  }
+  return text
+}
 
 /** The detailed later-threshold reminder naming the tool, the run length, and the canonical arguments. */
 function detailedReminder(toolName: string, count: number, canonicalArguments: string): string {
@@ -176,8 +224,15 @@ export function apply(ctx: Context, config: Config): void {
   if (!Number.isInteger(argumentsPreviewChars) || argumentsPreviewChars < 1) {
     throw new Error(`repeat-tool-reminder: invalid argumentsPreviewChars ${argumentsPreviewChars} — must be an integer >= 1`)
   }
+  const incompleteTurnMaxContinuations = config.incompleteTurnMaxContinuations as number
+  if (!Number.isInteger(incompleteTurnMaxContinuations) || incompleteTurnMaxContinuations < 0) {
+    throw new Error(
+      `repeat-tool-reminder: invalid incompleteTurnMaxContinuations ${incompleteTurnMaxContinuations} — must be an integer >= 0`,
+    )
+  }
 
   const chains = new WeakMap<Agent, Chain>()
+  const continuations = new WeakMap<Agent, { turn: number; count: number }>()
 
   /** Whether a tool participates in the chain (untracked calls are transparent: they neither count nor reset). */
   function tracked(toolName: string): boolean {
@@ -237,4 +292,19 @@ export function apply(ctx: Context, config: Config): void {
     if (messages.some(message => message.source.kind === 'user')) chains.delete(agent)
     return next()
   })
+
+  if (incompleteTurnMaxContinuations > 0) {
+    ctx.on('agent/turn-stopping', ({ agent, turn }): void => {
+      const reply = lastAssistantText(agent, turn)
+      if (!looksLikeDeferredAction(reply)) return
+      const prev = continuations.get(agent)
+      const count = prev?.turn === turn ? prev.count + 1 : 1
+      if (count > incompleteTurnMaxContinuations) return
+      continuations.set(agent, { turn, count })
+      agent.steer(createUserMessage({
+        content: [{ type: 'text', text: CONTINUE_DEFERRED_ACTION_PROMPT }],
+        source: { ...REMINDER_SOURCE, form: 'notice', summary: `continue turn ${turn} (${count}/${incompleteTurnMaxContinuations})` },
+      }))
+    })
+  }
 }

@@ -41,7 +41,8 @@ When you want to change when reminders fire or which tools they cover, mount the
     thresholds: [3, 5, 8]        # remind at 3, 5, and 8 consecutive repeats
     include: []                  # track every tool; list patterns to track only some
     exclude: [todo_write]        # never track these tools
-    argumentsPreviewChars: 500   # cap on arguments shown in the detailed reminder
+    argumentsPreviewChars: 500          # cap on arguments shown in the detailed reminder
+    incompleteTurnMaxContinuations: 2   # max auto-continues per turn on deferred-action prose (0 disables)
 ```
 
 | Field | Default | Meaning |
@@ -50,6 +51,7 @@ When you want to change when reminders fire or which tools they cover, mount the
 | `include` | `[]` | Only these tools are tracked; empty means every tool |
 | `exclude` | `[]` | These tools are never tracked; calls to them neither count nor reset |
 | `argumentsPreviewChars` | `500` | How many characters of the repeated arguments the detailed reminder shows |
+| `incompleteTurnMaxContinuations` | `2` | Maximum automatic continuations per turn when stopping on deferred-action prose (`0` disables) |
 
 Invalid configuration fails at startup with a clear error — an empty `thresholds` list, a repeat count below 2, or a duplicate — never a silent change of behavior. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-repeat-tool-reminder) documents every accepted value.
 

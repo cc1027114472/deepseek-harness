@@ -222,7 +222,7 @@ export function providerCopy(template: string, target: ProviderIdentity): string
  * @param props - slot-delivered injected dependencies.
  * @returns the section, or null while the shell has not injected yet.
  */
-const USE_DEVELOPER_TOOLS_DISABLED = (): boolean => false
+const USE_DEVELOPER_TOOLS_DISABLED = <Selected,>(selector: (value: boolean) => Selected): Selected => selector(false)
 
 export function ModelsSection(props: ModelsSectionProps): ReactNode {
   const { controller, useSnapshot, useDeveloperTools, operations, schema, t, renderSlot } = props
