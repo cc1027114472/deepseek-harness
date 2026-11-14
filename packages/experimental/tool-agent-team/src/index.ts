@@ -3,6 +3,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SubagentCatalogEntry, SubagentRuntime } from '@deepseek-ai/dsh-subagent'
 import { TeamTaskId } from '@deepseek-ai/dsh-experimental-agent-team'
 import type { TeamMemberView } from '@deepseek-ai/dsh-experimental-agent-team'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -49,7 +51,7 @@ const MEMBER_VIEW_SCHEMA = {
   additionalProperties: false,
   properties: {
     target: { type: 'string', required: true },
-    role: { type: 'string', required: true, enum: ['lead', 'teammate'] },
+    role: { type: 'string', required: true, enum: ['lead', 'teammate', 'subagent'] },
     status: { type: 'string', required: true, enum: ['running', 'inactive', 'provisioning', 'failed'] },
     description: { type: 'string' },
     provider: { type: 'string' },
@@ -58,6 +60,53 @@ const MEMBER_VIEW_SCHEMA = {
     diagnostics: { type: 'array', required: true, items: { type: 'string' } },
   },
 } as const
+
+type ContinuableSubagent = Extract<SubagentCatalogEntry, { readonly mode: 'continuable' }>
+
+interface ResolvedSubagentTarget {
+  readonly subagents: SubagentRuntime
+  readonly child: ContinuableSubagent
+}
+
+function agentStatus(agents: Context['agents'], id: SessionId): 'running' | 'inactive' {
+  return agents.get(id)?.status === 'running' ? 'running' : 'inactive'
+}
+
+// Preset compositions can mount both Agent Teams and continuable subagents in
+// the same session scope; filter out rostered teammates so Team messages stay
+// under ctx.agentTeams while preset-spawned continuable children stay reachable.
+async function nonTeamContinuableChildren(
+  subagents: SubagentRuntime | undefined,
+  caller: Agent,
+  members: readonly TeamMemberView[],
+  signal: AbortSignal,
+): Promise<ContinuableSubagent[]> {
+  if (subagents === undefined) return []
+  const teamIds = new Set(members.map(member => member.id))
+  const children = await subagents.listChildren(caller.id, signal)
+  return children.filter(
+    (child): child is ContinuableSubagent => child.mode === 'continuable' && !teamIds.has(child.id),
+  )
+}
+
+async function resolveTarget(
+  ctx: Context,
+  agent: Agent | undefined,
+  toolName: string,
+  rawTarget: string,
+  signal: AbortSignal,
+): Promise<{ readonly caller: Agent; readonly subagent: ResolvedSubagentTarget | undefined }> {
+  const caller = callingAgent(agent, toolName)
+  const members = ctx.agentTeams.listMembers(caller)
+  const target = rawTarget.trim()
+  const subagents = ctx.get('subagents')
+  if (subagents === undefined || members.some(member => member.name === target)) {
+    return { caller, subagent: undefined }
+  }
+  const children = await nonTeamContinuableChildren(subagents, caller, members, signal)
+  const child = children.find(candidate => candidate.id === target)
+  return { caller, subagent: child === undefined ? undefined : { subagents, child } }
+}
 
 /** Expose the member name as its model-facing target. */
 function modelMember(member: TeamMemberView): InferValue<typeof MEMBER_VIEW_SCHEMA> {
@@ -220,8 +269,18 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
         message: { type: 'string', required: true, description: 'Self-contained message for the target.' },
       },
       output: jsonOutput(SEND_VALUE_SCHEMA),
-      execute(args, exec) {
-        return ctx.agentTeams.sendMessage(callingAgent(exec.agent, 'send_message'), {
+      async execute(args, exec) {
+        const { caller, subagent } = await resolveTarget(ctx, exec.agent, 'send_message', args.target, exec.signal)
+        if (subagent !== undefined) {
+          const messageId = await subagent.subagents.sendMessage(
+            caller,
+            subagent.child.id,
+            [{ type: 'text', text: args.message }],
+            { signal: exec.signal },
+          )
+          return { messageId, status: 'accepted' as const }
+        }
+        return ctx.agentTeams.sendMessage(caller, {
           target: args.target,
           content: [{ type: 'text', text: args.message }],
           signal: exec.signal,
@@ -234,8 +293,20 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
       description: 'List the Lead and every durable teammate with an addressable target and current availability. inactive means no turn is executing, not a task result. provisioning and failed describe member creation.',
       parameters: {},
       output: jsonOutput(MEMBER_LIST_VALUE_SCHEMA),
-      execute(_args, exec) {
-        return Promise.resolve(ctx.agentTeams.listMembers(callingAgent(exec.agent, 'list_agents')).map(modelMember))
+      async execute(_args, exec) {
+        const caller = callingAgent(exec.agent, 'list_agents')
+        const members = ctx.agentTeams.listMembers(caller)
+        const extra = await nonTeamContinuableChildren(ctx.get('subagents'), caller, members, exec.signal)
+        return [
+          ...members.map(modelMember),
+          ...extra.map(child => ({
+            target: child.id,
+            role: 'subagent' as const,
+            status: agentStatus(ctx.agents, child.id),
+            description: child.label,
+            diagnostics: [],
+          })),
+        ]
       },
     })))
 
@@ -281,8 +352,14 @@ To message another teammate, use send_message({ target: "<teammate name>", messa
         target: { type: 'string', required: true, description: 'Teammate target returned by spawn_teammate or list_agents.' },
       },
       output: jsonOutput(INTERRUPT_VALUE_SCHEMA),
-      execute(args, exec) {
-        return Promise.resolve(ctx.agentTeams.interrupt(callingAgent(exec.agent, 'interrupt_agent'), args.target))
+      async execute(args, exec) {
+        const { caller, subagent } = await resolveTarget(ctx, exec.agent, 'interrupt_agent', args.target, exec.signal)
+        if (subagent !== undefined) {
+          const previousStatus = agentStatus(ctx.agents, subagent.child.id)
+          subagent.subagents.interrupt(subagent.child.id, { kind: 'ancestor', agent: caller })
+          return { previousStatus }
+        }
+        return ctx.agentTeams.interrupt(caller, args.target)
       },
     })))
 

@@ -29,7 +29,7 @@
 
                 ## Tool Reliability
 
-                - **Exact parameter names**: Always pass `file_path` to `read`/`write`, `agent_id` to `send_message`, `pattern` to `glob`/`grep`, and `files: [{ path }]` to `present`.
+                - **Exact parameter names**: Always pass `file_path` to `read`/`write`, match the declared schema for `send_message` (`target` with Agent Teams; `agent_id` otherwise), `pattern` to `glob`/`grep`, and `files: [{ path }]` to `present`.
                 - **`run_code` safety**: Use `tools.write` for long documents or scripts instead of embedding large template literals; write Windows paths with `/` or `\\`; run long builds/scripts via `tools.pwsh` (with `timeoutMs` or `run_in_background: true`) instead of blocking `execSync`/`spawnSync`.
                 - **Large repos & subagents**: Scope `glob`/`grep` with a `path` subdirectory instead of scanning `**/*` from root; keep concurrent active `subagent` children <= 8 per batch.
           - id: agent-instructions

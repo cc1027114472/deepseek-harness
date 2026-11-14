@@ -105,7 +105,7 @@ The bundle's composition is prefix-stable while its patch, Team identity, and co
 - **Opt-in only** — the package ships with the installation switched off; no shipped CLI, Web, SDK, ACP, or Python profile enables it.
 - **Workflow child tools** — the [Team tool visibility limitation](../tool-agent-team/README.md#known-limitations-and-deferred-work) also applies to workflow children.
 - **Shared checkout** — every teammate observes the same working directory; this bundle adds no worktree isolation or filesystem locking.
-- **Preset-scoped child controls** — Web presets can still mount continuable Subagent controls in their own scope; this top-level bundle does not replace those registrations.
+- **Preset-scoped subagents** — Web presets still expose `subagent` and `subagent_fork` in their own scope; Team-scoped `list_agents`, `send_message`, and `interrupt_agent` also list and address those direct continuable children when `subagents` is mounted.
 - **Base profile required** — the patch depends on row ids and Subagent providers supplied by `dsh-base`; it is not a standalone profile.
 
 <a id="dev-note"></a>

@@ -732,4 +732,132 @@ describe('dsh-tool-team', () => {
     await vi.waitFor(() => { expect(ctx.agents.get(childId)).toBeUndefined() }, { timeout: 5_000 })
     expect(ctx.agentTeams.listMembers(lead)[1]).toMatchObject({ provider: 'team-fresh' })
   })
+
+  it('lists, messages, and interrupts direct continuable non-Team children alongside teammates', async () => {
+    const { ctx, lead } = await setup([
+      textResponse('one-shot done'),
+      'hang',
+      'hang',
+      textResponse('resumed subagent'),
+      textResponse('lead ack'),
+    ])
+    const oneShot = await ctx.subagents.start('spawn', {
+      label: 'one-shot helper',
+      prompt: [{ type: 'text', text: 'do once' }],
+      parent: lead,
+      signal: SIGNAL,
+    })
+    await oneShot.result
+    await oneShot.dispose()
+
+    const spawned = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'worker', description: 'team worker', prompt: 'stay running',
+    })
+    expect(spawned.isError).toBe(false)
+    const workerId = spawnedChildId(ctx, lead, spawned)
+    await waitRunning(ctx, workerId)
+
+    const ordinary = await ctx.subagents.startContinuable({
+      provider: 'spawn',
+      label: 'preset researcher',
+      request: { prompt: [{ type: 'text', text: 'investigate' }], parent: lead },
+      signal: SIGNAL,
+    })
+    await waitRunning(ctx, ordinary.childId)
+
+    const runningList = await execute(ctx, lead, 'list_agents', {})
+    expect(runningList.isError).toBe(false)
+    expect(JSON.parse(text(runningList))).toEqual([
+      expect.objectContaining({ target: 'lead', role: 'lead' }),
+      expect.objectContaining({ target: 'worker', role: 'teammate', status: 'running' }),
+      {
+        target: ordinary.childId,
+        role: 'subagent',
+        status: 'running',
+        description: 'preset researcher',
+        diagnostics: [],
+      },
+    ])
+
+    const sentRunning = await execute(ctx, lead, 'send_message', {
+      target: ` ${ordinary.childId} `,
+      message: 'steer running child',
+    })
+    expect(sentRunning.isError).toBe(false)
+    const sentRunningReceipt = JSON.parse(text(sentRunning)) as { messageId: string; status: string }
+    expect(sentRunningReceipt.status).toBe('accepted')
+    expect(sentRunningReceipt.messageId.length).toBeGreaterThan(0)
+
+    const interruptedRunning = await execute(ctx, lead, 'interrupt_agent', {
+      target: ordinary.childId,
+    })
+    expect(interruptedRunning.isError).toBe(false)
+    expect(JSON.parse(text(interruptedRunning))).toEqual({ previousStatus: 'running' })
+    await vi.waitFor(() => { expect(ctx.agents.get(ordinary.childId)?.status).not.toBe('running') }, { timeout: 2_000 })
+
+    const inactiveList = await execute(ctx, lead, 'list_agents', {})
+    expect(inactiveList.isError).toBe(false)
+    expect(JSON.parse(text(inactiveList))).toContainEqual({
+      target: ordinary.childId,
+      role: 'subagent',
+      status: 'inactive',
+      description: 'preset researcher',
+      diagnostics: [],
+    })
+
+    const interruptedInactive = await execute(ctx, lead, 'interrupt_agent', {
+      target: ordinary.childId,
+    })
+    expect(interruptedInactive.isError).toBe(false)
+    expect(JSON.parse(text(interruptedInactive))).toEqual({ previousStatus: 'inactive' })
+
+    const sentInactive = await execute(ctx, lead, 'send_message', {
+      target: ordinary.childId,
+      message: 'resume inactive child',
+    })
+    expect(sentInactive.isError).toBe(false)
+    const sentInactiveReceipt = JSON.parse(text(sentInactive)) as { messageId: string; status: string }
+    expect(sentInactiveReceipt.status).toBe('accepted')
+    expect(sentInactiveReceipt.messageId.length).toBeGreaterThan(0)
+    await vi.waitFor(() => { expect(ctx.agents.get(ordinary.childId)?.status).toBeUndefined() }, { timeout: 2_000 })
+
+    // Team targets, teammate UUIDs, one-shot children, and unknown targets still route to ctx.agentTeams.
+    const selfTeam = await execute(ctx, lead, 'send_message', { target: 'lead', message: 'self' })
+    expect(selfTeam.isError).toBe(true)
+    const workerById = await execute(ctx, lead, 'send_message', { target: workerId, message: 'by id' })
+    expect(workerById.isError).toBe(true)
+    expect(text(workerById)).toContain('not found')
+    const oneShotSend = await execute(ctx, lead, 'send_message', { target: oneShot.id, message: 'once' })
+    expect(oneShotSend.isError).toBe(true)
+    expect(text(oneShotSend)).toContain('not found')
+    const missingInterrupt = await execute(ctx, lead, 'interrupt_agent', { target: 'missing-target' })
+    expect(missingInterrupt.isError).toBe(true)
+    expect(text(missingInterrupt)).toContain('not found')
+    const interruptedWorker = await execute(ctx, lead, 'interrupt_agent', { target: 'worker' })
+    expect(interruptedWorker.isError).toBe(false)
+    expect(JSON.parse(text(interruptedWorker))).toEqual({ previousStatus: 'running' })
+    await vi.waitFor(() => { expect(ctx.agents.get(workerId)?.status).toBeUndefined() }, { timeout: 2_000 })
+  })
+
+  it('handles list_agents, send_message, and interrupt_agent when subagents is not mounted', async () => {
+    const { ctx, lead } = await setup([textResponse('ok')])
+    const originalGet = ctx.get.bind(ctx) as (name: string, strict?: boolean) => object | undefined
+    vi.spyOn(ctx, 'get').mockImplementation((name, strict) => (
+      name === 'subagents' ? undefined : originalGet(name, strict)
+    ))
+
+    const listed = await execute(ctx, lead, 'list_agents', {})
+    expect(listed.isError).toBe(false)
+    expect(JSON.parse(text(listed))).toEqual([
+      expect.objectContaining({ target: 'lead', role: 'lead' }),
+    ])
+
+    const sent = await execute(ctx, lead, 'send_message', { target: 'missing', message: 'hi' })
+    expect(sent.isError).toBe(true)
+    expect(text(sent)).toContain('not found')
+
+    const stopped = await execute(ctx, lead, 'interrupt_agent', { target: 'missing' })
+    expect(stopped.isError).toBe(true)
+    expect(text(stopped)).toContain('not found')
+  })
 })
