@@ -175,6 +175,9 @@ function failureGuidance(
   if (/'import', and 'export' cannot be used outside of module code/i.test(error.message)) {
     return `${escalation}\nHint: \`run_code\` executes an async function body, not an ES module — do not use top-level \`import\`/\`export\`; call \`tools.*\` or dynamic \`await import(...)\`.`
   }
+  if (/subagent limit reached|active child limit/i.test(error.message)) {
+    return `${escalation}\nHint: Active subagent limit reached. Any earlier \`tools.subagent\` calls in this \`run_code\` that returned before the error are already running in the background (even if \`Promise.all\` aborted). Stop spawning in this turn, wait for \`Background subagent <id> finished\` notices (a child \`send_message\` report alone does not free a slot), then batch remaining delegations within the available slots.`
+  }
   return escalation
 }
 

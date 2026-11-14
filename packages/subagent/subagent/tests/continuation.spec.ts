@@ -325,7 +325,13 @@ describe('continuable activation capacity', () => {
     parkParent(ctx, parent)
     try {
       const started = await Promise.all(Array.from({ length: 8 }, () => ctx.subagents.startContinuable(startSpec(parent))))
-      await expect(ctx.subagents.startContinuable(startSpec(parent))).rejects.toMatchObject({ code: 'ACTIVATION_LIMIT_REACHED' })
+      await expect(ctx.subagents.startContinuable(startSpec(parent))).rejects.toMatchObject({
+        code: 'ACTIVATION_LIMIT_REACHED',
+        message: expect.stringContaining('active child limit: 8; 8 occupied'),
+      })
+      await expect(ctx.subagents.startContinuable(startSpec(parent))).rejects.toMatchObject({
+        message: expect.stringContaining('Background subagent <id> finished'),
+      })
       release.resolve(undefined)
       await Promise.all(started.map(child => waitNoActivation(ctx, child.childId)))
       const replacement = await ctx.subagents.startContinuable(startSpec(parent))

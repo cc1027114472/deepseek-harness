@@ -45,7 +45,9 @@ class ActivationPool {
   reserve(capacity: number): () => void {
     if (this.slots.size >= capacity) {
       throw new SubagentError(
-        `subagent limit reached (active child limit: ${capacity}); wait for an existing child to finish `
+        `subagent limit reached (active child limit: ${capacity}; ${this.slots.size} occupied); `
+        + 'stop spawning more in this batch and wait for a "Background subagent <id> finished" notice '
+        + '(a child send_message report alone does not free its slot until it finishes), '
         + 'or complete this work with the current agents',
         'ACTIVATION_LIMIT_REACHED',
       )

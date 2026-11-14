@@ -2509,6 +2509,17 @@ describe('per-program execution controls', () => {
       })
       const subTimeoutResult = await execute({ code: 'await tools.glob({ pattern: "**/*" })' })
       expect(JSON.stringify(subTimeoutResult.content)).toContain('narrow `path`')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: {
+          kind: 'exception',
+          message: 'ToolCallError: subagent limit reached (active child limit: 8; 8 occupied)',
+        },
+      })
+      const limitResult = await execute({ code: 'await Promise.all(items.map(i => tools.subagent(i)))' })
+      expect(JSON.stringify(limitResult.content)).toContain('Background subagent <id> finished')
+      expect(JSON.stringify(limitResult.content)).toContain('already running in the background')
     } finally { await ctx.fiber.dispose() }
   })
 
