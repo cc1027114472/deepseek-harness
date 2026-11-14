@@ -122,7 +122,7 @@ kind: "package-reference"
 
 摘要请求失败后，后端先检查取消和选区稳定性，再触发同步的 `compaction/summary-error`。恢复监听器必须先记录持久的输入变更，才能请求重试。后端重新派生所选消息，更新 token 价格及判断摘要是否缩短输入的基准。图片省略插件负责选图；后续摘要失败或取消后，已经记录的省略仍然有效。当 `compaction/summary-error` 未能恢复 `CONTEXT_WINDOW_EXCEEDED` 失败时，摘要器会按路由 token 权重将选定范围折半至最近的平衡工具调用边界，直至前缀适配；自动溢出恢复与 `/compact` 会从每次替换后的检查点继续向前滚动压缩，直到覆盖目标范围或剩余不可分后缀本身超出容量，并保留已提交的前缀压缩成果。
 
-事务验证表层范围与持久锁，追加 `compaction/start`，通过钩子生成摘要，重新验证稳定性（自动调用要求整个表层、手动调用只要求所选范围），拒绝不缩小源内容的摘要，追加 `compaction/summary` 与替换 `user/message`，并恰好进行一次 `compaction/end` 尝试。活动的未匹配 start 是持久锁：位于较新 `session/end-seed` 之前的未匹配标记是先前生命周期留下的陈旧证据，不会阻塞；位于该边界之后的标记报告 `busy`。闭合失败会有意留下阻塞性的未匹配标记。完成清理与持久化后，取消仍具有最终决定权。
+事务验证表层范围与持久锁，追加 `compaction/start`，通过钩子生成摘要，重新验证稳定性（自动调用要求整个表层、手动调用只要求所选范围），拒绝未能缩小源内容的自动摘要（手动 `/compact` 不受摘要长度限制而直接提交），追加 `compaction/summary` 与替换 `user/message`，并恰好进行一次 `compaction/end` 尝试。当自动压力压缩因 `SummaryNotSmallerError` 失败后，引擎会为该 `agent` 跳过后续压力摘要重试，直到 `surface.replaceGeneration` 推进或选中区间超过该失败带框摘要的 token 数。活动的未匹配 start 是持久锁：位于较新 `session/end-seed` 之前的未匹配标记是先前生命周期留下的陈旧证据，不会阻塞；位于该边界之后的标记报告 `busy`。闭合失败会有意留下阻塞性的未匹配标记。完成清理与持久化后，取消仍具有最终决定权。
 
 ### 配置解析
 

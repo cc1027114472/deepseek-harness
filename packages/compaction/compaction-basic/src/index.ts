@@ -27,6 +27,8 @@ import {
   compactSpanProgressively,
   compactSurfaceRegion,
   selectCompactableRange,
+  spanRouteTokens,
+  SummaryNotSmallerError,
 } from './region.ts'
 import { summarizeWithLlm } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
@@ -137,6 +139,10 @@ export class BasicCompactionEngine extends CompactionEngine {
   private readonly warnedPressureConfigTargets = new Set<string>()
   private readonly overflowRetries = new WeakMap<Agent, number>()
   private readonly overflowAgents = new WeakMap<Session, Agent>()
+  private readonly unshrinkablePressure = new WeakMap<
+    Agent,
+    { replaceGeneration: number; framedSummaryTokens: number }
+  >()
 
   constructor(ctx: Context, config: BasicCompactionConfig = {}) {
     super(ctx)
@@ -355,7 +361,26 @@ export class BasicCompactionEngine extends CompactionEngine {
         /* v8 ignore next -- paired with the defensive post-success branch above. */
         break
       }
-      result = await this.compactRegion(range.start, range.end, agent, signal)
+      const blocked = this.unshrinkablePressure.get(agent)
+      if (blocked !== undefined) {
+        const spanTokens = spanRouteTokens(measurement, range.start, range.end)
+        if (agent.session.surface.replaceGeneration === blocked.replaceGeneration
+          && spanTokens <= blocked.framedSummaryTokens) {
+          return result
+        }
+        this.unshrinkablePressure.delete(agent)
+      }
+      try {
+        result = await this.compactRegion(range.start, range.end, agent, signal)
+      } catch (error: unknown) {
+        if (error instanceof SummaryNotSmallerError) {
+          this.unshrinkablePressure.set(agent, {
+            replaceGeneration: agent.session.surface.replaceGeneration,
+            framedSummaryTokens: error.framedSummaryTokens,
+          })
+        }
+        throw error
+      }
       measurement = meter.measure(agent.session)
       if (measurement.totalTokens < spec.thresholdTokens) return result
     }

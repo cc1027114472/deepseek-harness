@@ -72,6 +72,53 @@ interface CompactionEntryState {
 }
 
 /**
+ * Failure raised when automatic compaction produces a framed summary that is
+ * at least as large as the selected span's route-priced token count.
+ */
+export class SummaryNotSmallerError extends Error {
+  /** Estimated framed token count of the produced summary. */
+  readonly framedSummaryTokens: number
+  /** Route-priced token count of the span that could not be shrunk. */
+  readonly shadowedTokens: number
+
+  /**
+   * Create a non-shrinking summary error.
+   * @param framedSummaryTokens - estimated framed token count of the produced summary.
+   * @param shadowedTokens - route-priced token count of the shadowed span.
+   */
+  constructor(framedSummaryTokens: number, shadowedTokens: number) {
+    super(
+      `summary is not smaller than the shadowed content (${framedSummaryTokens} estimated framed tokens >= ${shadowedTokens})`,
+    )
+    this.name = 'SummaryNotSmallerError'
+    this.framedSummaryTokens = framedSummaryTokens
+    this.shadowedTokens = shadowedTokens
+  }
+}
+
+/**
+ * Sum route-priced tokens across an inclusive `[start, end]` range in `measurement`.
+ * @param measurement - current session surface measurement.
+ * @param start - inclusive start seq.
+ * @param end - inclusive end seq.
+ * @returns route-priced tokens across `[start, end]`.
+ */
+export function spanRouteTokens(
+  measurement: TokenMeasurement,
+  start: SessionSeq,
+  end: SessionSeq,
+): number {
+  let inSpan = false
+  let total = 0
+  for (const node of measurement.nodes) {
+    if (node.seq === start) inSpan = true
+    if (inSpan) total += node.tokens
+    if (node.seq === end) break
+  }
+  return total
+}
+
+/**
  * Rejects a summary whose replacement boundaries are no longer the ones it was
  * built from, distinguished from summarizer and shrink failures so a manual
  * caller can report the two causes differently.
@@ -230,6 +277,7 @@ export async function compactSurfaceRegion(
       options.sourceCommandId,
       assertStable,
       options.afterLeadingNode === true,
+      options.owner !== null,
       signal,
     )
     if (options.owner === null) signal?.throwIfAborted()
@@ -479,6 +527,7 @@ async function summarizeCompaction(
   sourceCommandId: CommandId | undefined,
   assertStable: StabilityCheck,
   afterLeadingNode: boolean,
+  requireShrink: boolean,
   signal?: AbortSignal,
 ): Promise<SummarizedCompaction> {
   let summaryResult: SummaryResult
@@ -514,10 +563,8 @@ async function summarizeCompaction(
   // price; comparing it against the span's route price asks the real
   // question — does the replacement lower the next request's pressure.
   const framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
-  if (framedSummaryTokenCount >= prepared.shadowedRouteTokenCount) {
-    throw new Error(
-      `summary is not smaller than the shadowed content (${framedSummaryTokenCount} estimated framed tokens >= ${prepared.shadowedRouteTokenCount})`,
-    )
+  if (requireShrink && framedSummaryTokenCount >= prepared.shadowedRouteTokenCount) {
+    throw new SummaryNotSmallerError(framedSummaryTokenCount, prepared.shadowedRouteTokenCount)
   }
   return {
     ...prepared,

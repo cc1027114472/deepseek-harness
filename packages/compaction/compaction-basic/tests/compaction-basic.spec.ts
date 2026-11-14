@@ -2497,4 +2497,73 @@ describe('route-priced image pressure', () => {
       .reduce((total, node) => total + node.heuristicTokens, 0)
     expect(summaryEvent?.data.shadowedTokenCount).toBe(shadowedHeuristic)
   })
+
+  it('skips repeated pressure compaction after SummaryNotSmallerError until span grows enough', async () => {
+    const compact = service({
+      thresholdRatio: 0.4,
+      retainTokens: 150,
+      headroomTokens: 0,
+      maxTokens: 100,
+      compactionRetries: 0,
+      auto: false,
+    })
+    compact.summary = [{ type: 'text', text: 'expanded summary '.repeat(1500) }]
+    const session = conversation(4, 'fixture '.repeat(120).trim())
+    const owner = agent(session, MODEL)
+    const summarizeSpy = vi.spyOn(compact, 'summarize')
+
+    await expect(compact.compactIfNeeded(owner, 'pressure', SIGNAL)).rejects.toThrow(/summary is not smaller/)
+    expect(summarizeSpy).toHaveBeenCalledTimes(1)
+
+    await expect(compact.compactIfNeeded(owner, 'pressure', SIGNAL)).resolves.toBeNull()
+    expect(summarizeSpy).toHaveBeenCalledTimes(1)
+
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'additional context '.repeat(3500) }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'recent tail '.repeat(60) }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    compact.summary = [{ type: 'text', text: 'short summary' }]
+    const retried = await compact.compactIfNeeded(owner, 'pressure', SIGNAL)
+    expect(retried).not.toBeNull()
+    expect(summarizeSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('resumes skipped pressure compaction when surface replaceGeneration advances', async () => {
+    const compact = service({ thresholdRatio: 0.4, retainTokens: 150, headroomTokens: 0, maxTokens: 100, auto: false })
+    compact.summary = [{ type: 'text', text: 'expanded summary '.repeat(1500) }]
+    const session = conversation(4, 'fixture '.repeat(120).trim())
+    const owner = agent(session, MODEL)
+    const summarizeSpy = vi.spyOn(compact, 'summarize')
+
+    await expect(compact.compactIfNeeded(owner, 'pressure', SIGNAL)).rejects.toThrow(/summary is not smaller/)
+    await expect(compact.compactIfNeeded(owner, 'pressure', SIGNAL)).resolves.toBeNull()
+    expect(summarizeSpy).toHaveBeenCalledTimes(1)
+
+    const nodeSeq = session.surface.nodes[0]!
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'replaced node '.repeat(30) }],
+      source: { kind: 'user' },
+    }), { surfaceOp: { op: 'replace', startSeq: nodeSeq, endSeq: nodeSeq }, sourceEventSeqs: [nodeSeq] })
+
+    compact.summary = [{ type: 'text', text: 'short summary' }]
+    const retried = await compact.compactIfNeeded(owner, 'pressure', SIGNAL)
+    expect(retried).not.toBeNull()
+    expect(summarizeSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not suppress pressure retries after non-shrink summarizer failures', async () => {
+    const compact = service({ thresholdRatio: 0.4, retainTokens: 150, headroomTokens: 0, maxTokens: 100, auto: false })
+    const session = conversation(4, 'fixture '.repeat(120).trim())
+    const owner = agent(session, MODEL)
+    const summarizeSpy = vi.spyOn(compact, 'summarize').mockRejectedValue(new Error('transient error'))
+
+    await expect(compact.compactIfNeeded(owner, 'pressure', SIGNAL)).rejects.toThrow('transient error')
+    await expect(compact.compactIfNeeded(owner, 'pressure', SIGNAL)).rejects.toThrow('transient error')
+    expect(summarizeSpy).toHaveBeenCalledTimes(2)
+  })
 })
