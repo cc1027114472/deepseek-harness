@@ -39,6 +39,15 @@ export const QUOTA_EXCEEDED_CODE = 'QUOTA'
 export const EMPTY_RESPONSE_CODE = 'EMPTY_RESPONSE'
 
 /**
+ * Canonical provider-neutral code for a model stop caused by malformed or
+ * unexpected tool-call syntax before any tool call is accepted. Because no
+ * assistant message or tool call is committed to the session log, bounded retry
+ * policy treats the failure as safe to repeat, while safety and content-filter
+ * stops stay non-retryable.
+ */
+export const MALFORMED_TOOL_CALL_CODE = 'MALFORMED_TOOL_CALL'
+
+/**
  * Canonical provider-neutral code for a credential that was supplied but
  * cannot be used — malformed rather than absent. Distinct from
  * `MISSING_CREDENTIAL` because the fix differs: correct the stored value

@@ -9,7 +9,7 @@ import type {
   SaveImageAttachment,
   StoredImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
-import LlmRuntime, { createToolResultMessage, createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, ReasoningEffortId, userAgent } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createToolResultMessage, createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, MALFORMED_TOOL_CALL_CODE, ReasoningEffortId, userAgent } from '@deepseek-ai/dsh-llm'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -447,6 +447,88 @@ describe('PiAiAdapter provider routing', () => {
     expect(result.finish).toMatchObject({
       kind: 'error',
       failure: { code: 'TRANSPORT' },
+    })
+    expect(server.paths).toHaveLength(1)
+  })
+
+  it.each([
+    [
+      'with leaked undecoded call text',
+      [
+        JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: 'call:default_api:run_code{code:"echo 1"}' }] } }] }),
+        JSON.stringify({ candidates: [{ finishReason: 'MALFORMED_FUNCTION_CALL' }] }),
+      ],
+    ],
+    [
+      'with no candidate content',
+      [
+        JSON.stringify({ candidates: [{ finishReason: 'MALFORMED_FUNCTION_CALL' }] }),
+      ],
+    ],
+  ])('classifies google-generative-ai MALFORMED_FUNCTION_CALL (%s) as MALFORMED_TOOL_CALL', async (_label, events) => {
+    const server = await mockServer([{ events }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        'google-proxy': {
+          apiKeyEnv: 'PI_TEST_KEY',
+          api: 'google-generative-ai',
+          baseURL: server.url,
+          models: [{ id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', contextWindow: 1_048_576 }],
+        },
+      },
+    })
+
+    const result = await assemble(ctx, {
+      provider: 'google-proxy',
+      model: 'gemini-2.5-flash',
+      messages: [createUserMessage({
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'user' },
+      })],
+    })
+    expect(result.finish).toEqual({
+      kind: 'error',
+      failure: {
+        code: MALFORMED_TOOL_CALL_CODE,
+        message: 'Provider stopped with: MALFORMED_FUNCTION_CALL',
+      },
+    })
+    expect(server.paths).toHaveLength(1)
+  })
+
+  it('keeps google-generative-ai PROHIBITED_CONTENT stops non-retryable as PI_AI_ERROR', async () => {
+    const server = await mockServer([
+      { events: [JSON.stringify({ candidates: [{ finishReason: 'PROHIBITED_CONTENT' }] })] },
+    ])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        'google-proxy': {
+          apiKeyEnv: 'PI_TEST_KEY',
+          api: 'google-generative-ai',
+          baseURL: server.url,
+          models: [{ id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', contextWindow: 1_048_576 }],
+        },
+      },
+    })
+
+    const result = await assemble(ctx, {
+      provider: 'google-proxy',
+      model: 'gemini-2.5-flash',
+      messages: [createUserMessage({
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'user' },
+      })],
+    })
+    expect(result.finish).toEqual({
+      kind: 'error',
+      failure: {
+        code: 'PI_AI_ERROR',
+        message: 'Provider stopped with: PROHIBITED_CONTENT',
+      },
     })
     expect(server.paths).toHaveLength(1)
   })

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
-import LlmRuntime, { createUserMessage, ToolCallId, EMPTY_RESPONSE_CODE, LlmAdapter, LlmError, expandAssistantStream, resolveRetryPolicy  } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, ToolCallId, EMPTY_RESPONSE_CODE, LlmAdapter, LlmError, MALFORMED_TOOL_CALL_CODE, expandAssistantStream, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type {
   AlwaysRetryPolicyConfig,
   BackoffConfig,
@@ -271,7 +271,7 @@ describe('provider-routed retry policy', () => {
       textResponse('recovered'),
     ])
     ;({ ctx: context } = await harness(adapter))
-    const agent = context.agentLoop.create(SessionId('retry-quota'), { provider: 'mock', model: 'mock' })
+    const agent = await context.agentLoop.create(SessionId('retry-quota'), { provider: 'mock', model: 'mock' })
     const scheduled = waitForRetry(context, agent, 1)
 
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
@@ -284,6 +284,54 @@ describe('provider-routed retry policy', () => {
         message: 'Allocated quota exceeded, please increase your quota limit.',
         code: 'QUOTA',
         status: 429,
+      },
+    })
+
+    const idle = waitForIdle(context, agent)
+    await vi.advanceTimersByTimeAsync(500)
+    await idle
+
+    expect(adapter.requests).toHaveLength(2)
+    expect(agent.session.deriveMessages().at(-1)).toMatchObject({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'recovered' }],
+    })
+  })
+
+  it('retries MALFORMED_TOOL_CALL under the default retryable codes without keeping leaked partial text', async () => {
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter([
+      [
+        { type: 'block-start', index: 0, blockType: 'text' },
+        { type: 'text-delta', index: 0, text: 'call:default_api:run_code{code:"echo 1"}' },
+        { type: 'block-end', index: 0, block: { type: 'text', text: 'call:default_api:run_code{code:"echo 1"}' } },
+        { type: 'usage', usage: { inputTokens: 0, outputTokens: 0 } },
+        {
+          type: 'finish',
+          reason: {
+            kind: 'error',
+            failure: {
+              message: 'Provider stopped with: MALFORMED_FUNCTION_CALL',
+              code: MALFORMED_TOOL_CALL_CODE,
+            },
+          },
+        },
+      ],
+      textResponse('recovered'),
+    ])
+    ;({ ctx: context } = await harness(adapter))
+    const agent = await context.agentLoop.create(SessionId('retry-malformed-tool-call'), { provider: 'mock', model: 'mock' })
+    const scheduled = waitForRetry(context, agent, 1)
+
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    const event = await scheduled
+    expect(event.data).toMatchObject({
+      mode: 'normal',
+      retry: 1,
+      maxRetries: 2,
+      failure: {
+        message: 'Provider stopped with: MALFORMED_FUNCTION_CALL',
+        code: MALFORMED_TOOL_CALL_CODE,
       },
     })
 

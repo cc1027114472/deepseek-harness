@@ -9,7 +9,15 @@
  */
 
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, isContextWindowExceededError, isQuotaExceededError, LlmError, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
+import {
+  CONTEXT_WINDOW_EXCEEDED_CODE,
+  EMPTY_RESPONSE_CODE,
+  isContextWindowExceededError,
+  isQuotaExceededError,
+  LlmError,
+  MALFORMED_TOOL_CALL_CODE,
+  QUOTA_EXCEEDED_CODE,
+} from '@deepseek-ai/dsh-llm'
 import type { FinishReason, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AssistantMessage, AssistantMessageEvent, Usage as PiUsage } from '@earendil-works/pi-ai'
@@ -129,6 +137,12 @@ function classifyPiAiError(message: string): string {
     // stream layer says `Premature close`.
     || /\bterminated\b|premature close/i.test(cleanMessage)) {
     return 'TRANSPORT'
+  }
+  // Google adapters normalize malformed or unexpected tool-call finish reasons
+  // into `"Provider stopped with: <rawStopReason>"`. Keep safety, blocklist,
+  // and unknown stop reasons non-retryable on the fallback `'PI_AI_ERROR'` path.
+  if (/^\s*Provider stopped with:\s*(?:MALFORMED_FUNCTION_CALL|UNEXPECTED_TOOL_CALL)\b/i.test(cleanMessage)) {
+    return MALFORMED_TOOL_CALL_CODE
   }
   return 'PI_AI_ERROR'
 }
