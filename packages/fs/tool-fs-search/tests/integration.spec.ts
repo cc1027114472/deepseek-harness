@@ -11,7 +11,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -209,6 +209,43 @@ describe('search tools over the real subprocess service + the packaged rg', { ti
       const result = await call('grep', { pattern: 'x', path: 'no-such-dir' })
       expect(result.isError).toBe(true)
       expect(result.error).toMatchObject({ info: { code: 'SEARCH_FAILED' } })
+    })
+
+    it('greps across newlines when the pattern matches a newline', async () => {
+      await writeFile(join(dir, 'multiline.txt'), 'first line\nsecond line\n')
+      const viaEscape = await call('grep', { pattern: String.raw`first line\nsecond line`, path: 'multiline.txt' }, agent())
+      expect(viaEscape.isError).toBe(false)
+      expect(text(viaEscape)).toContain('multiline.txt\nLine 1: first line\nsecond line')
+
+      const viaRawLf = await call('grep', { pattern: 'first line\nsecond line', path: 'multiline.txt' }, agent())
+      expect(viaRawLf.isError).toBe(false)
+      expect(text(viaRawLf)).toContain('multiline.txt\nLine 1: first line\nsecond line')
+    })
+
+    it('honors .gitignore without .git and survives dangling junctions on secondary traversal errors', async () => {
+      const tree = join(dir, 'partial-tree')
+      await mkdir(join(tree, 'ignored-dir'), { recursive: true })
+      await writeFile(join(tree, '.gitignore'), 'ignored-dir/\n')
+      await writeFile(join(tree, 'kept.txt'), 'findme inside kept file\n')
+      await writeFile(join(tree, 'ignored-dir', 'skip.txt'), 'findme inside ignored file\n')
+      await symlink(
+        join(tree, 'missing-target'),
+        join(tree, 'dangling-junction'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      )
+
+      const matched = await call('grep', { pattern: 'findme', path: 'partial-tree' }, agent())
+      expect(matched.isError).toBe(false)
+      expect(text(matched)).toContain(`${join('partial-tree', 'kept.txt')}\nLine 1: findme inside kept file`)
+      expect(text(matched)).not.toContain('skip.txt')
+
+      const empty = await call('grep', { pattern: 'definitely_absent_needle', path: 'partial-tree' }, agent())
+      expect(empty.isError).toBe(false)
+      expect(text(empty)).toBe('No matches found')
+
+      const missingDirect = await call('grep', { pattern: 'findme', path: 'partial-tree/dangling-junction' }, agent())
+      expect(missingDirect.isError).toBe(true)
+      expect(missingDirect.error).toMatchObject({ info: { code: 'SEARCH_FAILED' } })
     })
   })
 

@@ -409,13 +409,27 @@ describe('command construction (plain argv)', () => {
     ])
   })
 
-  it('grep: fixed rg --json argv with the pattern in --regexp= form', () => {
-    expect(buildGrepCommand({ pattern: 'foo.*bar' })).toEqual(['--json', '--regexp=foo.*bar'])
+  it('grep: fixed rg --json --no-require-git argv with the pattern in --regexp= form', () => {
+    expect(buildGrepCommand({ pattern: 'foo.*bar' })).toEqual(['--json', '--no-require-git', '--regexp=foo.*bar'])
   })
 
   it('grep: include in --glob= form, path behind --, both plain elements', () => {
     expect(buildGrepCommand({ pattern: 'x', path: '-leading-dash', include: '*.{ts,tsx}' }))
-      .toEqual(['--json', '--regexp=x', '--glob=*.{ts,tsx}', '--', '-leading-dash'])
+      .toEqual(['--json', '--no-require-git', '--regexp=x', '--glob=*.{ts,tsx}', '--', '-leading-dash'])
+  })
+
+  it.each([
+    ['newline escape', 'foo\\nbar', true],
+    ['raw LF newline', 'foo\nbar', true],
+    ['escaped backslash before newline escape', 'foo\\\\\\nbar', true],
+    ['escaped backslash plus literal n', 'foo\\\\nbar', false],
+  ])('grep %s enables --multiline only when pattern matches a newline', (_label, pattern, multiline) => {
+    expect(buildGrepCommand({ pattern })).toEqual([
+      '--json',
+      '--no-require-git',
+      ...multiline ? ['--multiline'] : [],
+      `--regexp=${pattern}`,
+    ])
   })
 
   it.each([
@@ -429,7 +443,12 @@ describe('command construction (plain argv)', () => {
   ])('keeps %s as ONE inert argv element (no shell layer to escape)', (_label, raw) => {
     // The argv vector is handed to rg verbatim: hostile text cannot break out
     // of its argument because there is no shell between the vector and rg.
-    expect(buildGrepCommand({ pattern: raw })).toEqual(['--json', `--regexp=${raw}`])
+    expect(buildGrepCommand({ pattern: raw })).toEqual([
+      '--json',
+      '--no-require-git',
+      ...raw.includes('\n') ? ['--multiline'] : [],
+      `--regexp=${raw}`,
+    ])
     expect(buildGlobCommand({ pattern: raw })[1]).toBe(`--glob=${raw}`)
   })
 })
@@ -461,7 +480,7 @@ describe('workdir derivation and signal forwarding', () => {
     const spec = subprocess.spawns[0]
     // --no-config keeps a host RIPGREP_CONFIG_PATH from injecting a
     // preprocessor into this unconfined spawn.
-    expect(spec?.argv).toEqual([rgPath, '--no-config', '--json', '--regexp=needle'])
+    expect(spec?.argv).toEqual([rgPath, '--no-config', '--json', '--no-require-git', '--regexp=needle'])
     expect(spec?.stdio.stdin).toBe('ignore')
     // stdout gets the tool's parse budget; stderr is a diagnostic excerpt;
     // both are the seam's diagnostic-tail shape (no spill files requested).
@@ -649,6 +668,73 @@ describe('exit semantics and failure classification', () => {
     })
     const result = await call(ctx, 'grep', { pattern: 'x' })
     expect(text(result)).toContain('tail of diagnostics [stderr truncated]')
+  })
+
+  it('exit 2 recovers complete grep matches when files were searched alongside a partial traversal error', async () => {
+    const { ctx, subprocess } = await setup()
+    const stdout = [
+      JSON.stringify({ type: 'begin', data: { path: { text: 'a.ts' } } }),
+      matchLine('a.ts', 1, 'hello\n'),
+      JSON.stringify({ type: 'summary', data: { stats: { searches: 1, matches: 1 } } }),
+    ].join('\n')
+    subprocess.handler = () => runResult(`${stdout}\n`, { exitCode: 2, stderr: { text: 'rg: ./dangling: os error 2' } })
+    const result = await call(ctx, 'grep', { pattern: 'hello' })
+    expect(result.isError).toBe(false)
+    expect(text(result)).toBe('Found 1 match\n\na.ts\nLine 1: hello')
+  })
+
+  it('exit 2 recovers an empty grep result when rg searched files with zero matches and hit a dangling entry', async () => {
+    const { ctx, subprocess } = await setup()
+    const stdout = JSON.stringify({ type: 'summary', data: { stats: { searches: 2, matches: 0 } } })
+    subprocess.handler = () => runResult(`${stdout}\n`, { exitCode: 2, stderr: { text: 'rg: ./dangling: os error 2' } })
+    const result = await call(ctx, 'grep', { pattern: 'absent' })
+    expect(result.isError).toBe(false)
+    expect(text(result)).toBe('No matches found')
+  })
+
+  it.each([
+    ['summary reporting zero searched files', JSON.stringify({ type: 'summary', data: { stats: { searches: 0, matches: 0 } } })],
+    ['summary with non-object data', JSON.stringify({ type: 'summary', data: 'bad' })],
+    ['summary with non-object stats', JSON.stringify({ type: 'summary', data: { stats: 'bad' } })],
+    ['a non-JSON stdout line', 'not json'],
+    ['a non-object JSON stdout line', '42'],
+  ])('exit 2 stays SEARCH_FAILED for grep when stdout has %s', async (_label, stdout) => {
+    const { ctx, subprocess } = await setup()
+    subprocess.handler = () => runResult(`${stdout}\n`, { exitCode: 2, stderr: { text: 'rg: target: IO error' } })
+    const result = await call(ctx, 'grep', { pattern: 'x', path: 'target' })
+    expect(result.isError).toBe(true)
+    expect(result.error).toMatchObject({ info: { code: 'SEARCH_FAILED' } })
+  })
+
+  it('exit 2 with lossy stdout overflows as SEARCH_RAW_OUTPUT_OVERFLOW', async () => {
+    const { ctx, subprocess } = await setup()
+    subprocess.handler = () => runResult('', {
+      exitCode: 2,
+      stdout: { text: '', lossy: true },
+      stderr: { text: 'rg: ./dangling: os error 2' },
+    })
+    const result = await call(ctx, 'grep', { pattern: 'x' })
+    expect(result.isError).toBe(true)
+    expect(result.error).toMatchObject({ info: { code: 'SEARCH_RAW_OUTPUT_OVERFLOW' } })
+  })
+
+  it('exit 2 with a regex parse error classifies as SEARCH_INVALID_PATTERN even when stdout has JSON', async () => {
+    const { ctx, subprocess } = await setup()
+    subprocess.handler = () => runResult(`${matchLine('a.ts', 1, 'x\n')}\n`, {
+      exitCode: 2,
+      stderr: { text: 'rg: regex parse error:\n    (' },
+    })
+    const result = await call(ctx, 'grep', { pattern: '(' })
+    expect(result.isError).toBe(true)
+    expect(result.error).toMatchObject({ info: { code: 'SEARCH_INVALID_PATTERN' } })
+  })
+
+  it('exit 2 on glob never recovers partial stdout', async () => {
+    const { ctx, subprocess } = await setup()
+    subprocess.handler = () => runResult('a.ts\n', { exitCode: 2, stderr: { text: 'rg: target: IO error' } })
+    const result = await call(ctx, 'glob', { pattern: '*' })
+    expect(result.isError).toBe(true)
+    expect(result.error).toMatchObject({ info: { code: 'SEARCH_FAILED' } })
   })
 
   it('a signal kill (not timeout, not abort) is SEARCH_FAILED', async () => {

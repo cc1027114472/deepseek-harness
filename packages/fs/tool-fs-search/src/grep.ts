@@ -98,21 +98,38 @@ export function parseGrepArgs(args: { pattern: string; path?: string; include?: 
 }
 
 /**
+ * Whether a regex pattern matches newline characters and therefore requires
+ * ripgrep's `--multiline` flag: either a raw newline or an unescaped `\n`
+ * escape. An even backslash run before `n` (`\\n`) matches literal `\n` text
+ * instead and stays single-line.
+ */
+function needsMultiline(pattern: string): boolean {
+  return /(?:^|[^\\])(?:\\\\)*\\n|\n/.test(pattern)
+}
+
+/**
  * Build the fixed line-oriented `rg --json` argv for one `grep` call. Every
  * model-controlled value ({@link GrepInput.pattern}, {@link GrepInput.path},
  * {@link GrepInput.include}) is a plain argv element — no shell layer exists,
  * so no quoting applies; the pattern and include ride in `--flag=value` form
  * and the target behind `--`, so a leading-dash value can never be parsed as
- * a flag.
+ * a flag. `--no-require-git` ensures ignore files such as `.gitignore` still
+ * apply outside a `.git` repository, and `--multiline` enables newline escapes.
  *
  * @param input - the validated arguments.
  * @returns the complete ripgrep argument vector (excluding the binary itself).
  */
 export function buildGrepCommand(input: GrepInput): string[] {
-  const parts = ['--json', `--regexp=${input.pattern}`]
+  const parts = ['--json', '--no-require-git']
+  if (needsMultiline(input.pattern)) parts.push('--multiline')
+  parts.push(`--regexp=${input.pattern}`)
   if (input.include !== undefined) parts.push(`--glob=${input.include}`)
   if (input.path !== undefined) parts.push('--', input.path)
   return parts
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined
 }
 
 /**
@@ -121,6 +138,18 @@ export function buildGrepCommand(input: GrepInput): string[] {
  */
 function malformedRecord(detail: string, cause?: unknown): SearchError {
   return new SearchError(`grep received malformed ripgrep --json output (${detail})`, 'SEARCH_FAILED', cause !== undefined ? { cause } : undefined)
+}
+
+function parseJsonLine(line: string): Record<string, unknown> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(line)
+  } catch (error: unknown) {
+    throw malformedRecord('a line is not JSON', error)
+  }
+  const record = asRecord(parsed)
+  if (record === undefined) throw malformedRecord('a record is not an object')
+  return record
 }
 
 /**
@@ -132,24 +161,17 @@ function malformedRecord(detail: string, cause?: unknown): SearchError {
  * preview rather than failing the whole search.
  */
 function parseRecord(line: string): GrepMatch | undefined {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(line)
-  } catch (error: unknown) {
-    throw malformedRecord('a line is not JSON', error)
-  }
-  if (typeof parsed !== 'object' || parsed === null) throw malformedRecord('a record is not an object')
-  const record = parsed as { type?: unknown; data?: unknown }
+  const record = parseJsonLine(line)
   // Non-match record types (begin/end/context/summary — and any future type)
   // are transport framing, not results: skipped, not malformed.
   if (record.type !== 'match') return undefined
-  if (typeof record.data !== 'object' || record.data === null) throw malformedRecord('a match record has no data')
-  const data = record.data as { path?: unknown; line_number?: unknown; lines?: unknown }
-  const pathText = typeof data.path === 'object' && data.path !== null ? (data.path as { text?: unknown }).text : undefined
+  const data = asRecord(record.data)
+  if (data === undefined) throw malformedRecord('a match record has no data')
+  const pathText = asRecord(data.path)?.text
   if (typeof pathText !== 'string') throw malformedRecord('a match record has no path text')
   if (typeof data.line_number !== 'number') throw malformedRecord('a match record has no line number')
-  if (typeof data.lines !== 'object' || data.lines === null) throw malformedRecord('a match record has no line content')
-  const lines = data.lines as { text?: unknown; bytes?: unknown }
+  const lines = asRecord(data.lines)
+  if (lines === undefined) throw malformedRecord('a match record has no line content')
   if (typeof lines.text === 'string') {
     return { path: pathText, lineNumber: data.line_number, line: lines.text.replace(/\r?\n$/, '') }
   }
@@ -157,6 +179,37 @@ function parseRecord(line: string): GrepMatch | undefined {
     return { path: pathText, lineNumber: data.line_number, line: '(line is not valid UTF-8)' }
   }
   throw malformedRecord('a match record has neither line text nor bytes')
+}
+
+/**
+ * Recover complete `--json` results when ripgrep exits 2 solely due to
+ * secondary path/symlink traversal I/O errors after searching real files.
+ * Missing explicit targets emit `stats.searches === 0` with no matches, so
+ * they remain `SEARCH_FAILED`.
+ */
+function recoverPartialGrepExit(stdout: string): { noMatches: boolean } | undefined {
+  let hasMatch = false
+  let searchedAnyFile = false
+  for (const line of stdout.split('\n')) {
+    if (line.length === 0) continue
+    let record: Record<string, unknown>
+    try {
+      record = parseJsonLine(line)
+    } catch {
+      return undefined
+    }
+    if (record.type === 'match') {
+      hasMatch = true
+      continue
+    }
+    if (record.type === 'summary') {
+      const stats = asRecord(asRecord(record.data)?.stats)
+      if (stats !== undefined && typeof stats.searches === 'number' && stats.searches > 0) {
+        searchedAnyFile = true
+      }
+    }
+  }
+  return searchedAnyFile || hasMatch ? { noMatches: !hasMatch } : undefined
 }
 
 /**
@@ -323,7 +376,16 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
     },
     async execute(args, exec) {
       const input = parseGrepArgs(args)
-      const run = await runRipgrep(ctx, exec, 'grep', buildGrepCommand(input), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
+      const run = await runRipgrep(
+        ctx,
+        exec,
+        'grep',
+        buildGrepCommand(input),
+        caps.rawOutputMaxBytes,
+        caps.graceMs,
+        caps.stderrMaxBytes,
+        recoverPartialGrepExit,
+      )
       if (run.noMatches) return { matches: [] }
 
       const all: GrepMatch[] = []

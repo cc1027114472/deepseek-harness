@@ -116,6 +116,10 @@ function stderrExcerpt(stderrText: string, truncated: boolean): string {
   return truncated ? `${text} [stderr truncated]` : text
 }
 
+function isPatternParseError(stderrText: string): boolean {
+  return /regex parse error|error parsing glob/i.test(stderrText)
+}
+
 /**
  * Classify a nonzero-exit `rg` run into the search error vocabulary. There is
  * no shell layer, so an exit 127 or shell "command not found" text cannot
@@ -123,7 +127,7 @@ function stderrExcerpt(stderrText: string, truncated: boolean): string {
  */
 function classifyRunFailure(toolName: string, exitCode: number, stderrText: string, stderrTruncated: boolean): SearchError {
   const stderr = stderrExcerpt(stderrText, stderrTruncated)
-  if (/regex parse error|error parsing glob/i.test(stderr)) {
+  if (isPatternParseError(stderr)) {
     return new SearchError(`${toolName} pattern rejected by ripgrep: ${stderr}`, 'SEARCH_INVALID_PATTERN')
   }
   return new SearchError(`${toolName} search failed (exit ${exitCode})${stderr.length > 0 ? `: ${stderr}` : ''}`, 'SEARCH_FAILED')
@@ -217,6 +221,9 @@ export function resolveRgPath(): Promise<string> {
  * @param rawOutputMaxBytes - cap on the complete raw stdout the tool will parse.
  * @param graceMs - the seam's terminate-escalation grace period.
  * @param stderrMaxBytes - cap on the retained stderr diagnostic tail.
+ * @param acceptPartialExit - optional exit-2 recovery predicate; when ripgrep
+ *   reports non-pattern traversal errors on secondary paths alongside complete
+ *   searched output, returning `{ noMatches }` accepts that output as success.
  * @returns the complete stdout, the zero-result flag, and the resolved workdir.
  */
 export async function runRipgrep(
@@ -227,6 +234,7 @@ export async function runRipgrep(
   rawOutputMaxBytes: number,
   graceMs: number,
   stderrMaxBytes: number,
+  acceptPartialExit?: (stdout: string) => { noMatches: boolean } | undefined,
 ): Promise<RipgrepRun> {
   if (exec.signal.aborted) {
     throw new SearchError(`${toolName} was aborted before completion (tool timeout or caller cancellation)`, 'SEARCH_ABORTED')
@@ -279,6 +287,11 @@ export async function runRipgrep(
     throw new SearchError(`${toolName} search command was killed by signal ${outcome.signal ?? '(unknown)'}`, 'SEARCH_FAILED')
   }
   if (outcome.exitCode !== 0 && outcome.exitCode !== 1) {
+    if (outcome.exitCode === 2 && !isPatternParseError(stderr.text) && acceptPartialExit !== undefined) {
+      const text = completeStdout(toolName, stdout, rawOutputMaxBytes)
+      const recovered = acceptPartialExit(text)
+      if (recovered !== undefined) return { stdout: text, noMatches: recovered.noMatches, workdir }
+    }
     throw classifyRunFailure(toolName, outcome.exitCode, stderr.text, stderr.lossy)
   }
   const text = completeStdout(toolName, stdout, rawOutputMaxBytes)
