@@ -301,7 +301,9 @@ export function renderToolsSdk(schemas: ToolSdkSchema[] = []): string {
     '}',
     '',
     'declare const tools: {',
-    '  readonly [K in ToolName]: (args: ToolArgsMap[K]) => Promise<ToolOutputMap[K]>;',
+    '  readonly [K in ToolName]: {} extends ToolArgsMap[K]',
+    '    ? (args?: ToolArgsMap[K]) => Promise<ToolOutputMap[K]>',
+    '    : (args: ToolArgsMap[K]) => Promise<ToolOutputMap[K]>;',
     '};',
   ].join('\n')
   return `${SDK_INSTRUCTIONS}\n${renderShellExample(sorted)}\n\`\`\`ts\n${declarations}\n\`\`\``

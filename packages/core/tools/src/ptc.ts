@@ -144,6 +144,12 @@ function failureGuidance(
 ): string {
   const aclStartupDenied = error.kind === 'worker-exit' && /SetNamedSecurityInfoW|grantWrite/i.test(error.message)
   const escalation = sandbox?.denied || aclStartupDenied ? escalationGuidance(runtime) : ''
+  if (error.kind === 'invalid-output') {
+    return `${escalation}\nHint: Returned values cannot contain \`undefined\` properties (use \`?? null\` or omit keys), \`Date\` objects (use \`.toISOString()\`), \`Map\`/\`Set\`, functions, or \`NaN\`/\`Infinity\` (normalize via \`JSON.parse(JSON.stringify(value))\`).`
+  }
+  if (error.kind === 'timeout' || (error.kind === 'exception' && /tool call timed out|ETIMEDOUT/i.test(error.message))) {
+    return `${escalation}\nHint: For long commands or builds, pass a larger \`timeoutMs\` or use \`tools.pwsh({ command, description, run_in_background: true })\` + \`tools.job_output\`; for \`glob\`/\`grep\` on large repositories, narrow \`path\` to a subdirectory.`
+  }
   if (error.kind !== 'exception') return escalation
   if (/Expected a semicolon|Expected ';', '\}' or <eof>|Unexpected token/i.test(error.message) && code.includes('`')) {
     return `${escalation}\nHint: For long text, Markdown, or scripts, call \`await tools.write({ file_path, content })\` instead of embedding large template literals.`
@@ -155,6 +161,15 @@ function failureGuidance(
     return `${escalation}\nHint: \`run_code\` executes an async function body, not an ES module — do not use top-level \`import\`/\`export\`; call \`tools.*\` or dynamic \`await import(...)\`.`
   }
   return escalation
+}
+
+function formatDeclaredArgsHint(schema: ToolSchema): string {
+  const { properties, required } = schema.parameters as { properties?: Record<string, unknown>; required?: unknown }
+  const propKeys = properties !== undefined ? Object.keys(properties) : []
+  if (propKeys.length === 0) return ''
+  const reqKeys = Array.isArray(required) ? required : []
+  const reqPart = reqKeys.length > 0 ? `required: ${reqKeys.join(', ')}; ` : ''
+  return ` (${reqPart}properties: ${propKeys.join(', ')})`
 }
 
 /**
@@ -594,7 +609,12 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             // inside the open turn (shapeDispatchLog is contained, so this
             // chain cannot reject).
             resolve(result.isError
-              ? { isError: true, message: result.error.message }
+              ? {
+                isError: true,
+                message: result.error.info?.code === 'INVALID_ARGS'
+                  ? `${result.error.message}${formatDeclaredArgsHint(schema)}`
+                  : result.error.message,
+              }
               : { isError: false, value: result.value })
             const agent = exec.agent
             if (agent === undefined) return

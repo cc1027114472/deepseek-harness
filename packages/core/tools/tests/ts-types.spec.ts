@@ -136,7 +136,7 @@ describe('renderToolsSdk', () => {
     expect(text).toContain('interface ToolOutputMap {\n  bash: {\n    exitCode: number;\n  };\n  "my-mcp.tool": string[];\n}')
     expect(text).toContain('type ToolName = keyof ToolOutputMap;')
     expect(text).toContain('declare class ToolCallError extends Error {\n  readonly name: "ToolCallError";\n  readonly toolName: ToolName;\n}')
-    expect(text).toContain('declare const tools: {\n  readonly [K in ToolName]: (args: ToolArgsMap[K]) => Promise<ToolOutputMap[K]>;\n};')
+    expect(text).toContain('declare const tools: {\n  readonly [K in ToolName]: {} extends ToolArgsMap[K]\n    ? (args?: ToolArgsMap[K]) => Promise<ToolOutputMap[K]>\n    : (args: ToolArgsMap[K]) => Promise<ToolOutputMap[K]>;\n};')
     expect(text).toContain('reject with `ToolCallError`')
     expect(text).toContain('Promise.all')
     expect(text).toContain('await tools.name(args)')
@@ -157,7 +157,43 @@ describe('renderToolsSdk', () => {
 
   it('is deterministic regardless of input order', () => {
     expect(renderToolsSdk([bash, exotic])).toBe(renderToolsSdk([exotic, bash]))
+    expect(renderToolsSdk([bash, { ...bash }])).toContain('  bash:')
   })
+
+  it('allows omitting args only when no property is required', async () => {
+    const ts = await import('typescript')
+    const jobList = {
+      name: 'job_list',
+      description: 'List background jobs.',
+      parameters: parameterSchemaSpecToJsonSchema({}) as unknown as Record<string, unknown>,
+      output: { type: 'array', items: { type: 'string' } },
+    }
+    const sdk = renderToolsSdk([jobList, bash]).split('```ts\n').at(-1)?.split('\n```')[0] ?? ''
+    const source = `type Record<K extends keyof any, T> = { [P in K]: T };
+declare class Error { name: string; message: string; }
+interface Promise<T> { then(fn: (v: T) => unknown): unknown; }
+${sdk}
+function check() {
+  const a = tools.job_list()
+  const b = tools.job_list({})
+  const c = tools.bash({ command: 'pwd', description: 'cwd' })
+  const d = tools.bash()
+  return { a, b, c, d }
+}
+`
+    const options = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, strict: true, noLib: true, noEmit: true }
+    const host = ts.createCompilerHost(options)
+    host.fileExists = fileName => fileName === 'check.ts'
+    host.readFile = fileName => (fileName === 'check.ts' ? source : undefined)
+    host.getSourceFile = (fileName, languageVersion) => (fileName === 'check.ts'
+      ? ts.createSourceFile(fileName, source, languageVersion)
+      : undefined)
+    const program = ts.createProgram(['check.ts'], options, host)
+    const diags = program.getSemanticDiagnostics(program.getSourceFile('check.ts'))
+    expect(diags.map(d => d.messageText)).toEqual([
+      expect.stringContaining('Expected 1 arguments, but got 0'),
+    ])
+  }, 15_000)
 
   it('renders valid empty interfaces when no tools are registered', () => {
     const text = renderToolsSdk([])

@@ -8,7 +8,7 @@ import type { Scope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunRequest, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
-import ToolRuntime, { CodeRunFailedError, RUN_CODE_NAME, TOOL_ABORTED_BEFORE_DISPATCH, defineContentToolFixture, defineTool } from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { CodeRunFailedError, RUN_CODE_NAME, TOOL_ABORTED_BEFORE_DISPATCH, ToolArgsError, defineContentToolFixture, defineTool } from '@deepseek-ai/dsh-tools'
 import type { Config, JsonSchemaNode, PostToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
@@ -2461,6 +2461,73 @@ describe('per-program execution controls', () => {
       })
       const modResult = await execute({ code: 'import fs from "node:fs"' })
       expect(JSON.stringify(modResult.content)).toContain('async function body')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'invalid-output', message: 'program completion must be lossless JSON' },
+      })
+      const lossyResult = await execute({ code: 'return { mtime: new Date() }' })
+      expect(JSON.stringify(lossyResult.content)).toContain('.toISOString()')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'timeout', message: 'execution deadline reached (120000ms)' },
+      })
+      const timeoutResult = await execute({ code: 'await tools.glob({ pattern: "**/*" })' })
+      expect(JSON.stringify(timeoutResult.content)).toContain('run_in_background: true')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: 'ToolCallError: tool call timed out after 30000ms' },
+      })
+      const subTimeoutResult = await execute({ code: 'await tools.glob({ pattern: "**/*" })' })
+      expect(JSON.stringify(subTimeoutResult.content)).toContain('narrow `path`')
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('appends declared parameter hints when a PTC subtool fails schema validation', async () => {
+    const { ctx, runtime, execute } = await controlledSetup()
+    try {
+      ctx.tools.register(defineTool({
+        name: 'req_tool',
+        description: 'requires file_path',
+        parameters: { file_path: { type: 'string', required: true }, offset: { type: 'integer' } },
+        output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+        execute: async a => a.file_path,
+      }))
+      ctx.tools.register(defineTool({
+        name: 'opt_tool',
+        description: 'optional count',
+        parameters: { count: { type: 'integer' } },
+        output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+        execute: async () => 'ok',
+      }))
+      ctx.tools.register({
+        name: 'bare_tool',
+        description: 'no properties key',
+        parameters: { type: 'object', additionalProperties: false },
+        output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'ok' }] },
+        execute: async () => { throw new ToolArgsError(['must be valid']) },
+      })
+
+      runtime.behavior = async (request) => {
+        const errors: string[] = []
+        for (const [name, arg] of [['req_tool', { path: 'x' }], ['opt_tool', { count: 'bad' }], ['bare_tool', {}]] as const) {
+          try {
+            await request.bindings[0]?.functions[name]?.(arg)
+          } catch (error: unknown) {
+            errors.push(error instanceof Error ? error.message : String(error))
+          }
+        }
+        return { logs: [], value: errors }
+      }
+
+      const completed = await execute({ code: 'return 1' })
+      expect(completed.isError).toBe(false)
+      const text = JSON.stringify(completed.content)
+      expect(text).toContain('(required: file_path; properties: file_path, offset)')
+      expect(text).toContain('(properties: count)')
+      expect(text).toContain('invalid arguments: must be valid')
     } finally { await ctx.fiber.dispose() }
   })
 })
