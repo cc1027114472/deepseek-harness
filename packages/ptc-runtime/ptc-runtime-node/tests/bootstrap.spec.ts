@@ -286,6 +286,23 @@ describe('makeNamespaces', () => {
     expect(nextId.value).toBe(1)
   })
 
+  it('defaults omitted binding arguments to an empty object', async () => {
+    const port = new FakePort()
+    let seenArgs: unknown
+    port.respond = (message) => {
+      if (message.type !== 'call') return undefined
+      seenArgs = decodePtcJsonWire(message.args)
+      return { type: 'reply', id: message.id, ok: true, value: encodePtcJsonWire({ ok: true }) }
+    }
+    const pending = new Map<number, PendingCall>()
+    wireReplies(port, pending)
+    const [tools] = makeNamespaces(
+      { namespaces: [toolNamespace(['job_list'])] }, port, pending, { value: 1 },
+    ) as [Record<string, () => Promise<unknown>>]
+    await expect(tools.job_list?.()).resolves.toEqual({ ok: true })
+    expect(seenArgs).toEqual({})
+  })
+
   it('uses ordinary Error for non-tools namespace failures', async () => {
     const deniedPort = new FakePort()
     deniedPort.respond = message => message.type === 'call'

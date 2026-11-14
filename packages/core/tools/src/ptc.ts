@@ -136,6 +136,27 @@ function escalationGuidance(runtime: PtcRuntime | undefined): string {
     : ' A sandbox escalation approves this complete program for one execution only. Nested tools retain their own policies and approvals. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
 }
 
+function failureGuidance(
+  error: NonNullable<PtcRunResult['error']>,
+  sandbox: PtcRunResult['sandbox'],
+  runtime: PtcRuntime,
+  code: string,
+): string {
+  const aclStartupDenied = error.kind === 'worker-exit' && /SetNamedSecurityInfoW|grantWrite/i.test(error.message)
+  const escalation = sandbox?.denied || aclStartupDenied ? escalationGuidance(runtime) : ''
+  if (error.kind !== 'exception') return escalation
+  if (/Expected a semicolon|Expected ';', '\}' or <eof>|Unexpected token/i.test(error.message) && code.includes('`')) {
+    return `${escalation}\nHint: For long text, Markdown, or scripts, call \`await tools.write({ file_path, content })\` instead of embedding large template literals.`
+  }
+  if (/octal escape|Expected unicode escape/i.test(error.message)) {
+    return `${escalation}\nHint: In TypeScript/JavaScript strings, escape Windows backslashes ("C:\\\\Users") or use forward slashes ("C:/Users").`
+  }
+  if (/'import', and 'export' cannot be used outside of module code/i.test(error.message)) {
+    return `${escalation}\nHint: \`run_code\` executes an async function body, not an ES module — do not use top-level \`import\`/\`export\`; call \`tools.*\` or dynamic \`await import(...)\`.`
+  }
+  return escalation
+}
+
 /**
  * Resolve the {@link RunCodeFlavor} for the loaded runtime's language, read at
  * schema-emission time so the model-visible `run_code` schema always matches
@@ -723,7 +744,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
           const logsText = result.logs.length > 0 ? `\nCaptured output:\n${result.logs.join('\n')}` : ''
           const sandboxText = result.sandbox === undefined ? ''
             : `\nFile sandbox: ${result.sandbox.mode}${result.sandbox.enforcement === undefined ? '' : `; enforcement: ${result.sandbox.enforcement}`}${result.sandbox.denied ? '; operation denied' : ''}.`
-          throw new CodeRunFailedError(`code run failed (${result.error.kind}): ${result.error.message}${logsText}${sandboxText}${result.sandbox?.denied ? escalationGuidance(runtime) : ''}`)
+          throw new CodeRunFailedError(`code run failed (${result.error.kind}): ${result.error.message}${logsText}${sandboxText}${failureGuidance(result.error, result.sandbox, runtime, args.code)}`)
         }
         return {
           logs: result.logs,

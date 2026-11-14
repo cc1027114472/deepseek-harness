@@ -28,6 +28,11 @@
                 Assistant: 先搜索重试配置所在文件并读取相关片段。[同一步调用搜索与读取工具]
                 Assistant: 已定位到 client.rs 第 42 行，现在修改并运行测试验证。[同一步调用修改与测试工具]
                 Assistant: 修改完成，相关测试已通过。
+
+                ## Tool Reliability
+
+                - **Exact parameter names**: Always pass `file_path` to `read`/`write`, `agent_id` to `send_message`, `pattern` to `glob`/`grep`, and `files: [{ path }]` to `present`.
+                - **Large repos & subagents**: Scope `glob`/`grep` with a `path` subdirectory instead of scanning `**/*` from root; keep concurrent active `subagent` children <= 8 per batch.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -45,6 +50,7 @@
             config:
               sampleOverCapGlobResults: false
               grepMaxMatches: 150
+              timeoutMs: 60000
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: command-goal

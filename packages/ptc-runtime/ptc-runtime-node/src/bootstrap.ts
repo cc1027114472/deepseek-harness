@@ -323,7 +323,7 @@ export function makeNamespaces(
     for (const name of names) {
       Object.defineProperty(namespace, name, {
         enumerable: true,
-        value: (args: unknown): Promise<unknown> => {
+        value: (args: unknown = {}): Promise<unknown> => {
           let detached: ReturnType<typeof snapshotPtcJsonValue>
           try {
             detached = snapshotPtcJsonValue(args)

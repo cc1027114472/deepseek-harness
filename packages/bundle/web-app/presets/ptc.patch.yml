@@ -26,6 +26,12 @@
                 Assistant: 先搜索重试配置所在文件并读取相关片段。[同一步调用 run_code 连续搜索与读取]
                 Assistant: 已定位到 client.rs 第 42 行，现在修改并运行测试验证。[同一步调用 run_code 修改与测试]
                 Assistant: 修改完成，相关测试已通过。
+
+                ## Tool Reliability
+
+                - **Exact parameter names**: Always pass `file_path` to `read`/`write`, `agent_id` to `send_message`, `pattern` to `glob`/`grep`, and `files: [{ path }]` to `present`.
+                - **`run_code` safety**: Use `tools.write` for long documents or scripts instead of embedding large template literals; write Windows paths with `/` or `\\`; run long builds/scripts via `tools.pwsh` (with `timeoutMs` or `run_in_background: true`) instead of blocking `execSync`/`spawnSync`.
+                - **Large repos & subagents**: Scope `glob`/`grep` with a `path` subdirectory instead of scanning `**/*` from root; keep concurrent active `subagent` children <= 8 per batch.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -43,6 +49,7 @@
             config:
               sampleOverCapGlobResults: false
               grepMaxMatches: 150
+              timeoutMs: 60000
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: skill-filesystem

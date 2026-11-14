@@ -2428,4 +2428,39 @@ describe('per-program execution controls', () => {
       expect(ctx.sandboxPolicy.resolve({ session: agent.session }).mode).toBe('read-only')
     } finally { answer.resolve('cancelled'); await result; await ctx.fiber.dispose() }
   })
+
+  it('includes escalation and recovery hints for ACL startup denials and common syntax mistakes', async () => {
+    const { ctx, runtime, execute } = await controlledSetup()
+    try {
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'worker-exit', message: 'SetNamedSecurityInfoW failed (Win32 5): grantWrite(H:\\repo)' },
+        sandbox: { mode: 'workspace-write', denied: false },
+      })
+      const aclResult = await execute({})
+      expect(aclResult.isError).toBe(true)
+      expect(JSON.stringify(aclResult.content)).toContain('sandbox escalation approves this complete program')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: 'Expected a semicolon' },
+      })
+      const tplResult = await execute({ code: 'const s = `hello `world``; return s' })
+      expect(JSON.stringify(tplResult.content)).toContain('tools.write({ file_path, content })')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: 'Legacy octal escape is not permitted in strict mode' },
+      })
+      const slashResult = await execute({ code: 'return "C:\\2026"' })
+      expect(JSON.stringify(slashResult.content)).toContain('forward slashes')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: "'import', and 'export' cannot be used outside of module code" },
+      })
+      const modResult = await execute({ code: 'import fs from "node:fs"' })
+      expect(JSON.stringify(modResult.content)).toContain('async function body')
+    } finally { await ctx.fiber.dispose() }
+  })
 })
