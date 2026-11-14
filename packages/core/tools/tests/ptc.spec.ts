@@ -2440,6 +2440,33 @@ describe('per-program execution controls', () => {
       const aclResult = await execute({})
       expect(aclResult.isError).toBe(true)
       expect(JSON.stringify(aclResult.content)).toContain('sandbox escalation approves this complete program')
+      expect(JSON.stringify(aclResult.content)).toContain('sandbox_permissions: \\"danger-full-access\\"')
+      expect(JSON.stringify(aclResult.content)).toContain('non-empty `justification`')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'worker-exit', message: 'SetNamedSecurityInfoW failed (Win32 5): grantWrite(H:\\repo)' },
+      })
+      const aclNoSandboxResult = await execute({})
+      expect(JSON.stringify(aclNoSandboxResult.content)).toContain('\\"workspace-write\\" or \\"danger-full-access\\"')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: 'EPERM: operation not permitted' },
+        sandbox: { mode: 'read-only', denied: true },
+      })
+      const roDeniedResult = await execute({})
+      expect(JSON.stringify(roDeniedResult.content)).toContain('denied by the `read-only` file sandbox')
+      expect(JSON.stringify(roDeniedResult.content)).toContain('\\"workspace-write\\" or \\"danger-full-access\\"')
+
+      runtime.behavior = async () => ({
+        logs: [],
+        error: { kind: 'exception', message: 'EPERM: host denied' },
+        sandbox: { mode: 'danger-full-access', denied: true },
+      })
+      const fullDeniedResult = await execute({})
+      expect(JSON.stringify(fullDeniedResult.content)).toContain('sandbox escalation approves this complete program')
+      expect(JSON.stringify(fullDeniedResult.content)).not.toContain('Hint: An operation was denied')
 
       runtime.behavior = async () => ({
         logs: [],

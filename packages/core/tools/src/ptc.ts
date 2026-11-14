@@ -17,7 +17,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 import type { ContentBlock, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { PtcBindingFunction, PtcRunResult, PtcRunSandbox, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
-import { approveEscalation, ESCALATION_TARGETS, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
+import { approveEscalation, ESCALATION_TARGETS, validateEscalationArgs, WIDER_MODES } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import { deepFreeze, snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -131,9 +131,24 @@ function controlParameters(runtime: PtcRuntime | undefined) {
   }
 }
 
-function escalationGuidance(runtime: PtcRuntime | undefined): string {
-  return runtime?.sandboxMode === undefined ? ''
-    : ' A sandbox escalation approves this complete program for one execution only. Nested tools retain their own policies and approvals. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
+function escalationGuidance(
+  runtime: PtcRuntime | undefined,
+  denied?: { sandbox: PtcRunSandbox | undefined; aclStartupDenied: boolean },
+): string {
+  const baseline = runtime?.sandboxMode
+  if (baseline === undefined) return ''
+  const base = ' A sandbox escalation approves this complete program for one execution only. Nested tools retain their own policies and approvals. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
+  if (denied === undefined) return base
+  const effectiveMode = denied.sandbox?.mode ?? baseline
+  const wider = WIDER_MODES[effectiveMode]
+  if (wider === undefined) return base
+  const targetHint = wider.length === 1
+    ? `\`sandbox_permissions: "${wider[0]}"\``
+    : `a strictly wider \`sandbox_permissions\` (${wider.map(m => `"${m}"`).join(' or ')})`
+  const cause = denied.aclStartupDenied
+    ? `Windows sandbox startup ACL setup failed under \`${effectiveMode}\`; repeating \`${effectiveMode}\` will fail again`
+    : `An operation was denied by the \`${effectiveMode}\` file sandbox`
+  return `${base}\nHint: ${cause}. To ask the user to approve wider access, retry \`run_code\` with ${targetHint} AND a non-empty \`justification\`.`
 }
 
 function failureGuidance(
@@ -143,7 +158,7 @@ function failureGuidance(
   code: string,
 ): string {
   const aclStartupDenied = error.kind === 'worker-exit' && /SetNamedSecurityInfoW|grantWrite/i.test(error.message)
-  const escalation = sandbox?.denied || aclStartupDenied ? escalationGuidance(runtime) : ''
+  const escalation = sandbox?.denied || aclStartupDenied ? escalationGuidance(runtime, { sandbox, aclStartupDenied }) : ''
   if (error.kind === 'invalid-output') {
     return `${escalation}\nHint: Returned values cannot contain \`undefined\` properties (use \`?? null\` or omit keys), \`Date\` objects (use \`.toISOString()\`), \`Map\`/\`Set\`, functions, or \`NaN\`/\`Infinity\` (normalize via \`JSON.parse(JSON.stringify(value))\`).`
   }
@@ -413,7 +428,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         const rendered = value.result === undefined ? '' : renderValue(value.result)
         const parts = [value.logs.join('\n'), rendered].filter(part => part.length > 0)
         if (value.sandbox?.enforcement === 'partial') parts.push('File sandbox enforcement is partial on this host.')
-        if (value.sandbox?.denied) parts.push(`The ${value.sandbox.mode} file sandbox denied an operation.${escalationGuidance(peekRuntime())}`)
+        if (value.sandbox?.denied) parts.push(`The ${value.sandbox.mode} file sandbox denied an operation.${escalationGuidance(peekRuntime(), { sandbox: value.sandbox, aclStartupDenied: false })}`)
         return [{ type: 'text', text: parts.length > 0 ? parts.join('\n') : '(run_code completed with no output)' }]
       },
     },

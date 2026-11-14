@@ -162,11 +162,10 @@ describe('renderToolsSdk', () => {
 
   it('allows omitting args only when no property is required', async () => {
     const ts = await import('typescript')
-    const jobList = {
+    const jobList: ToolSdkSchema = {
+      ...exotic,
       name: 'job_list',
       description: 'List background jobs.',
-      parameters: parameterSchemaSpecToJsonSchema({}) as unknown as Record<string, unknown>,
-      output: { type: 'array', items: { type: 'string' } },
     }
     const sdk = renderToolsSdk([jobList, bash]).split('```ts\n').at(-1)?.split('\n```')[0] ?? ''
     const source = `type Record<K extends keyof any, T> = { [P in K]: T };
