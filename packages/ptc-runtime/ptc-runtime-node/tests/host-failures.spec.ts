@@ -200,6 +200,18 @@ describe('Node runtime host failures', () => {
     expect(h.resolveExecutable).not.toHaveBeenCalled()
   })
 
+  it('formats structured cancel causes and hostile abort reasons safely without [object Object]', async () => {
+    const h = await setup()
+    const canceled = await h.start({ ...request, signal: AbortSignal.abort({ kind: 'user' }) }, NO_INITIAL_FRAME)
+    expect(canceled.error).toEqual({ kind: 'abort', message: 'cancelled by user' })
+
+    const hostile = await h.start({
+      ...request,
+      signal: AbortSignal.abort({ [Symbol.toPrimitive]() { throw new Error('boom') } }),
+    }, NO_INITIAL_FRAME)
+    expect(hostile.error).toEqual({ kind: 'abort', message: '<unrenderable value>' })
+  })
+
   it('keeps a null-deadline run active past the numeric ceiling until cancellation', async () => {
     const h = await setup({ timeoutMs: 20, maxTimeoutMs: 40 })
     const booted = Promise.withResolvers<undefined>()

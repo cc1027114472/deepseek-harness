@@ -304,3 +304,63 @@ export class WeakMapWithValues<Key extends object, Value> {
     this.valueSet.clear()
   }
 }
+
+const CANCEL_CAUSE_MESSAGES = new Map<string, string>([
+  ['user', 'cancelled by user'],
+  ['parent', 'cancelled by parent'],
+  ['disposed', 'cancelled on disposal'],
+  ['legacy', 'cancelled (legacy)'],
+])
+
+const MAX_OBJECT_SUMMARY_LENGTH = 512
+
+function formatObjectReason(record: object): string | undefined {
+  if ('message' in record && typeof record.message === 'string' && record.message.length > 0) {
+    return record.message
+  }
+  if ('kind' in record && typeof record.kind === 'string') {
+    if (record.kind === 'hook') {
+      const detail = 'reason' in record && typeof record.reason === 'string' && record.reason.length > 0
+        ? `: ${record.reason}`
+        : ''
+      return `cancelled by hook${detail}`
+    }
+    const mapped = CANCEL_CAUSE_MESSAGES.get(record.kind)
+    if (mapped !== undefined) return mapped
+  }
+  return undefined
+}
+
+/**
+ * Format an arbitrary thrown value or cancellation reason as a single readable string.
+ *
+ * Reads `Error.message` for `Error` instances, honors custom stringification, translates
+ * structured cancellation causes (`{ kind, reason }`) and non-empty `{ message }` records,
+ * and falls back to length-capped JSON for other plain objects. Any error raised while
+ * inspecting or converting the value returns `fallback`.
+ *
+ * @param error - caught exception, rejection value, or `AbortSignal.reason`.
+ * @param fallback - placeholder returned when inspection or stringification fails.
+ * @returns readable description without throwing.
+ */
+export function errorMessage(error: unknown, fallback = '<unrenderable value>'): string {
+  try {
+    if (error instanceof Error) {
+      const rawMessage: unknown = error.message
+      return String(rawMessage)
+    }
+    const text = String(error)
+    if (typeof error === 'object' && error !== null && text === '[object Object]') {
+      const structured = formatObjectReason(error)
+      if (structured !== undefined) return structured
+      const json = JSON.stringify(error)
+      return json.length > MAX_OBJECT_SUMMARY_LENGTH
+        ? `${json.slice(0, MAX_OBJECT_SUMMARY_LENGTH - 3)}...`
+        : json
+    }
+    return text
+  } catch {
+    // Hostile proxies, cyclic structures, and throwing coercion hooks must stay contained.
+    return fallback
+  }
+}

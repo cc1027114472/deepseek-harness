@@ -47,6 +47,10 @@ const snapshot = snapshotJsonValue(input) as JsonValue
 
 在封闭可辨识联合类型的 default 分支中使用 `assertNever(value, context?)`。新增变体会让每个穷尽 switch 在 TypeScript 编译时失败；如果某个运行时值逃过了声明类型，该函数会抛出带可选上下文标签的错误。
 
+### 格式化错误与取消原因
+
+使用 `errorMessage(error, fallback?)` 把抛出的值或 `AbortSignal.reason` 转成可读的单行文本；遇到恶意代理、抛异常的 `Symbol.toPrimitive` 钩子、循环对象或结构化 `{ kind, reason }` 取消记录时也不会再抛出异常。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -61,7 +65,7 @@ JSON 校验器使用显式工作栈，并只跟踪当前祖先链，因此深层
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | JSON 值类型、校验与快照遍历、结构相等、深度冻结、弱键/强值关联和穷尽联合类型失败 |
+| [`src/index.ts`](src/index.ts) | JSON 值类型、校验与快照遍历、结构相等、深度冻结、弱键/强值关联、错误格式化和穷尽联合类型失败 |
 | — | 不发布运行时不变量伴生入口；这些值操作没有共享运行时状态，其代数行为由单元测试覆盖。 |
 
 </details>

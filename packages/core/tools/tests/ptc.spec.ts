@@ -2625,3 +2625,30 @@ describe('per-program execution controls', () => {
     } finally { await ctx.fiber.dispose() }
   })
 })
+
+describe('cancellation reason formatting', () => {
+  it('formats structured AgentCancelCause abort reasons instead of [object Object]', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    registerEcho(ctx, 'echo')
+    const { agent } = fakeAgent()
+    const controller = new AbortController()
+    const bindingErrors: string[] = []
+
+    runtime.behavior = async (request) => {
+      controller.abort({ kind: 'user' })
+      try {
+        await request.bindings[0]!.functions.echo!({ value: 'late' })
+      } catch (error: unknown) {
+        bindingErrors.push(error instanceof Error ? error.message : String(error))
+      }
+      return { logs: [], error: { kind: 'abort', message: 'cancelled by user' } }
+    }
+
+    const result = await runCode(ctx, 'program', { agent, signal: controller.signal })
+    expect(bindingErrors).toEqual(['run_code run is over (cancelled by user); echo not dispatched'])
+    expect(result.isError).toBe(true)
+    expect(result.error?.message).toBe('code run failed (abort): cancelled by user')
+    expect((result.content[0] as { text: string }).text).toContain('cancelled by user')
+    expect((result.content[0] as { text: string }).text).not.toContain('[object Object]')
+  })
+})

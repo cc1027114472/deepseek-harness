@@ -356,6 +356,8 @@ describe('spawnSubprocess', () => {
     for (const [reason, message] of [
       ['too late', 'aborted before spawn: too late'],
       [null, 'aborted before spawn: aborted'],
+      [{ kind: 'user' }, 'aborted before spawn: cancelled by user'],
+      [{ kind: 'hook', reason: 'guard' }, 'aborted before spawn: cancelled by hook: guard'],
     ] as const) {
       const controller = new AbortController()
       controller.abort(reason)

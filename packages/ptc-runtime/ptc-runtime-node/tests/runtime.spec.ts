@@ -189,6 +189,16 @@ describe('Node program process', () => {
     expect((await active).error).toEqual({ kind: 'abort', message: 'stop' })
   })
 
+  it('renders structured AgentCancelCause abort reasons concisely for live programs', async () => {
+    const { run } = await setup()
+    const entered = Promise.withResolvers<undefined>()
+    const controller = new AbortController()
+    const active = run({ program: 'void tools.enter({}); for (;;) {}', signal: controller.signal, bindings: bindings({ enter: async () => { entered.resolve(undefined); return null } }) })
+    await entered.promise
+    controller.abort({ kind: 'user' })
+    expect((await active).error).toEqual({ kind: 'abort', message: 'cancelled by user' })
+  })
+
   it('closes a still-running descendant before returning the program result', async () => {
     const { run } = await setup()
     const connected = Promise.withResolvers<undefined>()

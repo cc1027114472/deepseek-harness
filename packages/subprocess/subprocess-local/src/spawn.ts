@@ -13,6 +13,7 @@ import type { Readable } from 'node:stream'
 import { setTimeout as sleepMs } from 'node:timers/promises'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { errorMessage } from '@deepseek-ai/dsh-util-values'
 import type {
   SubprocessCollect,
   SubprocessHandle,
@@ -166,12 +167,7 @@ export function validateSubprocessSpec(spec: SubprocessSpawnSpec): void {
     throw new Error(`subprocess graceMs must be a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`)
   }
   if (spec.signal?.aborted) {
-    let reason = 'aborted'
-    try {
-      reason = String(spec.signal.reason ?? reason)
-    } catch {
-      // Arbitrary caller-owned reasons cannot escape the stable Error boundary.
-    }
+    const reason = errorMessage(spec.signal.reason ?? 'aborted', 'aborted')
     throw new Error(`aborted before spawn: ${reason}`)
   }
   const [program] = spec.argv

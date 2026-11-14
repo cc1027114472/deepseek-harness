@@ -600,6 +600,18 @@ describe('PythonPtcRuntime — seam descriptors and misuse', () => {
     expect(result.logs).toEqual([])
   })
 
+  it('formats structured cancel causes instead of [object Object] on abort', async () => {
+    const { runtime } = await setup()
+    for (const [reason, message] of [
+      [{ kind: 'user' }, 'cancelled by user'],
+      [{ kind: 'hook', reason: 'policy' }, 'cancelled by hook: policy'],
+    ] as const) {
+      const signal = AbortSignal.abort(reason)
+      const result = await runtime.run(runtime.resolve({ program: 'return 1', bindings: [], signal }))
+      expect(result.error).toEqual({ kind: 'abort', message })
+    }
+  })
+
   it('runs the interpreter from materialized scripts outside the package, and removes them per run', async () => {
     // The interpreter is an EXTERNAL process, so it can only open paths the OS
     // resolves. Inside the single-file Python-SDK executable the packaged `py/`

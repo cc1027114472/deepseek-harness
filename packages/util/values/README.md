@@ -47,6 +47,10 @@ const snapshot = snapshotJsonValue(input) as JsonValue
 
 Use `assertNever(value, context?)` in the default branch of a closed discriminated union. A newly added variant then fails TypeScript compilation at every exhaustive switch, while a runtime value that escaped its declared type throws with the optional context label.
 
+### Format errors and cancellation reasons
+
+Use `errorMessage(error, fallback?)` to turn thrown values or `AbortSignal.reason` tokens into single readable strings without throwing on hostile proxies, throwing `Symbol.toPrimitive` hooks, cyclic objects, or structured `{ kind, reason }` cancel records.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -61,7 +65,7 @@ The JSON validator uses an explicit work stack and tracks only the active ancest
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | JSON value type, validation and snapshot traversal, structural equality, deep freezing, weak-key/strong-value associations, and exhaustive-union failure |
+| [`src/index.ts`](src/index.ts) | JSON value type, validation and snapshot traversal, structural equality, deep freezing, weak-key/strong-value associations, error formatting, and exhaustive-union failure |
 | — | No runtime invariant companion is published because these value operations have no shared runtime state; unit tests cover their algebra. |
 
 </details>
