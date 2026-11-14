@@ -388,6 +388,69 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.paths).toEqual(['/chat/completions'])
   })
 
+  it('classifies plain-text gateway errors returned with application/json over google-generative-ai', async () => {
+    const server = await mockServer([{ status: 429, body: 'All accounts exhausted' }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        'google-proxy': {
+          apiKeyEnv: 'PI_TEST_KEY',
+          api: 'google-generative-ai',
+          baseURL: server.url,
+          models: [{ id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', contextWindow: 1_048_576 }],
+        },
+      },
+    })
+
+    const result = await assemble(ctx, {
+      provider: 'google-proxy',
+      model: 'gemini-2.5-flash',
+      messages: [createUserMessage({
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'user' },
+      })],
+    })
+    expect(result.finish).toMatchObject({
+      kind: 'error',
+      failure: {
+        code: 'RATE_LIMIT',
+        message: 'Unexpected token \'A\', "All accoun"... is not valid JSON',
+      },
+    })
+    expect(server.paths).toHaveLength(1)
+  })
+
+  it('classifies truncated SSE JSON frames over google-generative-ai as TRANSPORT', async () => {
+    const server = await mockServer([{ events: ['{"candidates":['] }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        'google-proxy': {
+          apiKeyEnv: 'PI_TEST_KEY',
+          api: 'google-generative-ai',
+          baseURL: server.url,
+          models: [{ id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', contextWindow: 1_048_576 }],
+        },
+      },
+    })
+
+    const result = await assemble(ctx, {
+      provider: 'google-proxy',
+      model: 'gemini-2.5-flash',
+      messages: [createUserMessage({
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'user' },
+      })],
+    })
+    expect(result.finish).toMatchObject({
+      kind: 'error',
+      failure: { code: 'TRANSPORT' },
+    })
+    expect(server.paths).toHaveLength(1)
+  })
+
   it('uses the resolved catalog context window for usage-based overflow detection', async () => {
     const model = getBuiltinModels('deepseek').find(candidate => candidate.id === 'deepseek-v4-flash')
     if (model === undefined) throw new Error('deepseek-v4-flash missing from pi-ai test catalog')

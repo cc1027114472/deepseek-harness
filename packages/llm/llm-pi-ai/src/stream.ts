@@ -31,6 +31,39 @@ export function mapUsage(usage: PiUsage): TokenUsage {
   }
 }
 
+const JSON_SYNTAX_PREVIEW = /Unexpected token '[^']+',\s*"([^"]*)"(?:\.\.\.)? is not valid JSON/i
+const GATEWAY_POOL_SATURATION = new RegExp(
+  String.raw`\ball\s+(?:pool\s+)?accounts\s+(?:are\s+)?(?:currently\s+)?`
+  + String.raw`(?:exhausted|limited|failed|unavailable|cooling\s+down)\b`,
+  'i',
+)
+
+function ownField(value: unknown, key: string): unknown {
+  if (typeof value !== 'object' || value === null) return undefined
+  return Object.getOwnPropertyDescriptor(value, key)?.value
+}
+
+/**
+ * Classify V8 JSON `SyntaxError` messages emitted when an upstream gateway or
+ * SDK decodes a plain-text, HTML, or truncated SSE payload as JSON (losing the
+ * HTTP status before pi-ai sees the error), taking the 10-character preview V8
+ * keeps when truncating the rejected token string.
+ */
+function classifyJsonParseFailure(message: string): string | undefined {
+  if (/\b(?:Unexpected end of JSON input|Unterminated string in JSON)\b/i.test(message)
+    || /\bExpected\b[^\n]+\bin JSON at position\b/i.test(message)) {
+    return 'TRANSPORT'
+  }
+  const preview = JSON_SYNTAX_PREVIEW.exec(message)?.[1]
+  if (preview === undefined) return undefined
+  if (/^(?:all accoun|all pool a|too many r|rate limit)/i.test(preview)) return 'RATE_LIMIT'
+  if (/^(?:<!doctype|<html|bad gatewa|service un|upstream |no availab)/i.test(preview)) return 'SERVER'
+  if (/^gateway ti/i.test(preview)) return 'TIMEOUT'
+  if (/^(?:unauthoriz|forbidden)/i.test(preview)) return 'AUTH'
+  if (preview === '[DONE]') return 'TRANSPORT'
+  return undefined
+}
+
 // XXX(pi-ai upstream): pi-ai flattens the caught error to `error.message`
 // (api/anthropic-messages.js: `errorMessage = error instanceof Error ?
 // error.message : JSON.stringify(error)`), discarding the original Error and its
@@ -40,25 +73,42 @@ export function mapUsage(usage: PiUsage): TokenUsage {
 // If pi-ai ever forwards the original Error (or a fetch/dispatcher hook that lets
 // us capture the cause ourselves), classify on `code`/`cause` instead of text.
 function classifyPiAiError(message: string): string {
+  let status: number | undefined
   try {
-    const parsed = JSON.parse(message)
-    const rawStatus = parsed?.status ?? parsed?.code ?? parsed?.error?.code ?? parsed?.error?.status
-    const status = typeof rawStatus === 'number' ? rawStatus : Number.parseInt(String(rawStatus), 10)
-    if (Number.isInteger(status) && status >= 100 && status <= 599) {
-      if (status === 401 || status === 403) return 'AUTH'
-      if (status === 429) return 'RATE_LIMIT'
-      if (status === 413 || status === 400) return 'INVALID_REQUEST'
-      if (status >= 500) return 'SERVER'
+    const parsed: unknown = JSON.parse(message)
+    const error = ownField(parsed, 'error')
+    for (const raw of [
+      ownField(parsed, 'status'),
+      ownField(parsed, 'code'),
+      ownField(error, 'code'),
+      ownField(error, 'status'),
+    ]) {
+      const code = typeof raw === 'number' ? raw : Number.parseInt(String(raw), 10)
+      if (Number.isInteger(code) && code >= 100 && code <= 599) {
+        status = code
+        break
+      }
     }
   } catch {
     // Non-JSON error message; proceed with text heuristics.
   }
 
+  if (status !== undefined) {
+    if (status === 401 || status === 403) return 'AUTH'
+    if (status === 429) return 'RATE_LIMIT'
+    if (status === 413 || status === 400) return 'INVALID_REQUEST'
+    if (status >= 500) return 'SERVER'
+  }
+
+  // Classify V8 JSON parse failures before HTML stripping truncates `<!DOCTYPE` previews.
+  const jsonParseCode = classifyJsonParseFailure(message)
+  if (jsonParseCode !== undefined) return jsonParseCode
+
   const cleanMessage = message.includes('<') ? message.replace(/<[^>]+>/g, ' ') : message
 
   if (/\b(?:401|403)\b/.test(cleanMessage)) return 'AUTH'
   if (isQuotaExceededError(cleanMessage)) return QUOTA_EXCEEDED_CODE
-  if (/\b429\b|rate.?limit/i.test(cleanMessage)) return 'RATE_LIMIT'
+  if (/\b429\b|rate.?limit/i.test(cleanMessage) || GATEWAY_POOL_SATURATION.test(cleanMessage)) return 'RATE_LIMIT'
   // A rejected request body (gateway or provider size cap): resending the
   // same request cannot succeed, so it is invalid, not transient.
   if (/\b413\b|failed to buffer the request body:\s*length limit exceeded|payload too large|request body too large/i.test(cleanMessage)) return 'INVALID_REQUEST'

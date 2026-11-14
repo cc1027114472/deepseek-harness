@@ -940,6 +940,41 @@ describe('mapStopReason / mapUsage', () => {
       .toMatchObject({ kind: 'error', failure: { code: 'TRANSPORT' } })
   })
 
+  it.each([
+    ['{"status":401}', 'AUTH'],
+    ['{"status":403}', 'AUTH'],
+    ['{"code":429}', 'RATE_LIMIT'],
+    ['{"error":{"status":413}}', 'INVALID_REQUEST'],
+    ['{"error":{"code":"400"}}', 'INVALID_REQUEST'],
+    ['{"error":{"status":404}}', 'PI_AI_ERROR'],
+    ['null', 'PI_AI_ERROR'],
+    ['42', 'PI_AI_ERROR'],
+    ['Unexpected token \'A\', "All accoun"... is not valid JSON', 'RATE_LIMIT'],
+    ['Unexpected token \'A\', "All pool a"... is not valid JSON', 'RATE_LIMIT'],
+    ['Unexpected token \'T\', "Too Many R"... is not valid JSON', 'RATE_LIMIT'],
+    ['Unexpected token \'R\', "Rate limit"... is not valid JSON', 'RATE_LIMIT'],
+    ['All accounts exhausted. Last error: connection reset', 'RATE_LIMIT'],
+    ['Token error: All accounts failed or unhealthy.', 'RATE_LIMIT'],
+    ['All pool accounts are currently cooling down', 'RATE_LIMIT'],
+    ['Unexpected token \'<\', "<!DOCTYPE "... is not valid JSON', 'SERVER'],
+    ['Unexpected token \'<\', "<html><hea"... is not valid JSON', 'SERVER'],
+    ['Unexpected token \'B\', "Bad Gateway" is not valid JSON', 'SERVER'],
+    ['Unexpected token \'S\', "Service Un"... is not valid JSON', 'SERVER'],
+    ['Unexpected token \'u\', "upstream "... is not valid JSON', 'SERVER'],
+    ['Unexpected token \'N\', "No availab"... is not valid JSON', 'SERVER'],
+    ['Unexpected token \'G\', "Gateway Ti"... is not valid JSON', 'TIMEOUT'],
+    ['Unexpected token \'U\', "Unauthoriz"... is not valid JSON', 'AUTH'],
+    ['Unexpected token \'F\', "Forbidden" is not valid JSON', 'AUTH'],
+    ['Unexpected token \'D\', "[DONE]" is not valid JSON', 'TRANSPORT'],
+    ['Unexpected end of JSON input', 'TRANSPORT'],
+    ['Unterminated string in JSON at position 9 (line 1 column 10)', 'TRANSPORT'],
+    ['Expected \',\' or \'}\' after property value in JSON at position 6 (line 1 column 7)', 'TRANSPORT'],
+    ['Unexpected token \'x\', "xyz" is not valid JSON', 'PI_AI_ERROR'],
+  ] as const)('classifies gateway non-JSON and JSON syntax failure %j as %s', (errorMessage, code) => {
+    expect(mapStopReason(assistant({ stopReason: 'error', errorMessage })))
+      .toMatchObject({ kind: 'error', failure: { code } })
+  })
+
   it('uses pi-ai provider-specific overflow classification without losing rate-limit exclusions', () => {
     expect(mapStopReason(assistant({
       stopReason: 'error',
