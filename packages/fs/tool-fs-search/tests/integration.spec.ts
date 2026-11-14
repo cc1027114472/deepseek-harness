@@ -44,7 +44,7 @@ function text(result: { content: { type: string; text?: string }[] }): string {
 /** The fixture workspace as a session cwd, so relative paths resolve inside `dir`. */
 const agent = () => ({ session: { header: { id: 'session-int', cwd: dir } } })
 
-describe('search tools over the real subprocess service + the packaged rg', () => {
+describe('search tools over the real subprocess service + the packaged rg', { timeout: 20_000 }, () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'dsh-search-int-'))
     await mkdir(join(dir, 'src'), { recursive: true })
@@ -102,6 +102,59 @@ describe('search tools over the real subprocess service + the packaged rg', () =
       const result = await call('glob', { pattern: '[' }, agent())
       expect(result.isError).toBe(true)
       expect(result.error).toMatchObject({ info: { name: 'SearchError', code: 'SEARCH_INVALID_PATTERN' } })
+    })
+
+    it('honors ignore files across match-all and extension globs when globIncludeIgnored is false', async () => {
+      const repoDir = await mkdtemp(join(tmpdir(), 'dsh-search-ignore-'))
+      const ignoreCtx = new Context()
+      try {
+        await mkdir(join(repoDir, '.git'), { recursive: true })
+        await mkdir(join(repoDir, 'src'), { recursive: true })
+        await mkdir(join(repoDir, 'ignored-dir'), { recursive: true })
+        await writeFile(join(repoDir, '.gitignore'), 'ignored-dir/\n*.ignored\n')
+        await writeFile(join(repoDir, '.git', 'internal.ts'), 'export const gitInternal = true\n')
+        await writeFile(join(repoDir, '.hidden.ts'), 'export const hidden = true\n')
+        await writeFile(join(repoDir, 'src', 'keep.ts'), 'export const keep = true\n')
+        await writeFile(join(repoDir, 'ignored-dir', 'skip.ts'), 'export const skip = true\n')
+        await writeFile(join(repoDir, 'secret.ignored'), 'secret\n')
+
+        await ignoreCtx.plugin(SystemPrompt)
+        await ignoreCtx.plugin(ToolRuntime)
+        await ignoreCtx.plugin(LocalSubprocessRuntime)
+        await ignoreCtx.plugin(ToolFsSearch, { sampleOverCapGlobResults: false, globIncludeIgnored: false })
+
+        const runIgnoreGlob = (args: { pattern: string; path?: string }) => ignoreCtx.tools.execute({
+          signal: testToolSignal,
+          callId: ToolCallId(`it-${++callCounter}`),
+          name: 'glob',
+          arguments: args,
+          agent: { session: { header: { id: 'session-int', cwd: repoDir } } } as never,
+        })
+
+        for (const pattern of ['*', '**/*', '**/*.ts']) {
+          const res = await runIgnoreGlob({ pattern })
+          expect(res.isError).toBe(false)
+          const files = text(res).split('\n')
+          expect(files).toContain(join('src', 'keep.ts'))
+          expect(files).toContain('.hidden.ts')
+          expect(files).not.toContain(join('ignored-dir', 'skip.ts'))
+          expect(files).not.toContain('secret.ignored')
+          expect(files).not.toContain(join('.git', 'internal.ts'))
+        }
+
+        // Explicit subtree path still lets callers inspect a gitignored folder directly.
+        const explicitIgnored = await runIgnoreGlob({ pattern: '*', path: 'ignored-dir' })
+        expect(text(explicitIgnored)).toBe(join('ignored-dir', 'skip.ts'))
+
+        // Respects .gitignore even without a .git directory (--no-require-git).
+        await rm(join(repoDir, '.git'), { recursive: true, force: true })
+        const noGitRes = await runIgnoreGlob({ pattern: '*' })
+        expect(text(noGitRes).split('\n')).not.toContain(join('ignored-dir', 'skip.ts'))
+        expect(text(noGitRes).split('\n')).not.toContain('secret.ignored')
+      } finally {
+        await ignoreCtx.fiber.dispose()
+        await rm(repoDir, { recursive: true, force: true })
+      }
     })
   })
 

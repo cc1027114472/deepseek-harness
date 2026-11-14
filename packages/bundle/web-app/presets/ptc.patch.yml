@@ -48,6 +48,7 @@
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
+              globIncludeIgnored: false
               grepMaxMatches: 150
               timeoutMs: 60000
           - id: tool-jobs

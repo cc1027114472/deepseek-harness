@@ -254,9 +254,9 @@ describe('registration', () => {
     expect(prompt).not.toContain('sampled across top-level directories')
     const glob = ctx.tools.schemas().find(schema => schema.name === 'glob')
     expect(glob?.description).toContain('sampled across top-level entries')
-    expect(ctx.tools.executionMode({ signal: testToolSignal, callId: CallId('glob-safe'), name: 'glob', arguments: { pattern: '*' } }))
+    expect(ctx.tools.executionMode({ signal: testToolSignal, callId: ToolCallId('glob-safe'), name: 'glob', arguments: { pattern: '*' } }))
       .toEqual({ kind: 'parallel' })
-    expect(ctx.tools.executionMode({ signal: testToolSignal, callId: CallId('grep-safe'), name: 'grep', arguments: { pattern: 'foo' } }))
+    expect(ctx.tools.executionMode({ signal: testToolSignal, callId: ToolCallId('grep-safe'), name: 'grep', arguments: { pattern: 'foo' } }))
       .toEqual({ kind: 'parallel' })
   })
 
@@ -299,6 +299,16 @@ describe('registration', () => {
     expect(glob?.description).toContain('a larger result returns the first 100 paths in modification-time order')
     expect(glob?.description).not.toContain('sampled across top-level entries')
   })
+
+  it('describes ignore-file handling in prompt and schema when globIncludeIgnored is false', async () => {
+    const { ctx } = await setup({ config: { globIncludeIgnored: false } })
+    const prompt = renderPrompt(await ctx.systemPrompt.assemble())
+    expect(prompt).toContain('include hidden files while respecting ignore files (such as .gitignore)')
+    expect(prompt).not.toContain('include hidden and ignored files')
+    const glob = ctx.tools.schemas().find(schema => schema.name === 'glob')
+    expect(glob?.description).toContain('including hidden files while respecting ignore files (such as .gitignore; VCS metadata directories are excluded).')
+    expect(glob?.description).not.toContain('including hidden and ignored files')
+  })
 })
 
 describe('config validation', () => {
@@ -306,6 +316,7 @@ describe('config validation', () => {
     expect(() => new ToolFsSearch.Config()).toThrow(/sampleOverCapGlobResults/)
     expect(new ToolFsSearch.Config({ sampleOverCapGlobResults: false })).toMatchObject({
       sampleOverCapGlobResults: false,
+      globIncludeIgnored: true,
       globMaxResults: 100,
     })
   })
@@ -364,6 +375,38 @@ describe('command construction (plain argv)', () => {
       '--glob=!**/.jj', '--glob=!**/.jj/**',
       '--glob=!**/.sl', '--glob=!**/.sl/**',
       '--', 'docs dir'])
+  })
+
+  it.each(['*', '**', '**/*', '**/**'])('glob (includeIgnored=false): omits match-all --glob=%s and --no-ignore so ignore files prune trees', (pattern) => {
+    expect(buildGlobCommand({ pattern, path: 'pkg' }, false)).toEqual([
+      '--files',
+      '--sort=modified',
+      '--no-require-git',
+      '--hidden',
+      '--glob=!**/.git', '--glob=!**/.git/**',
+      '--glob=!**/.svn', '--glob=!**/.svn/**',
+      '--glob=!**/.hg', '--glob=!**/.hg/**',
+      '--glob=!**/.bzr', '--glob=!**/.bzr/**',
+      '--glob=!**/.jj', '--glob=!**/.jj/**',
+      '--glob=!**/.sl', '--glob=!**/.sl/**',
+      '--', 'pkg',
+    ])
+  })
+
+  it('glob (includeIgnored=false): keeps selective --glob filters while honoring ignore files', () => {
+    expect(buildGlobCommand({ pattern: 'src/**/*.{ts,tsx}' }, false)).toEqual([
+      '--files',
+      '--glob=src/**/*.{ts,tsx}',
+      '--sort=modified',
+      '--no-require-git',
+      '--hidden',
+      '--glob=!**/.git', '--glob=!**/.git/**',
+      '--glob=!**/.svn', '--glob=!**/.svn/**',
+      '--glob=!**/.hg', '--glob=!**/.hg/**',
+      '--glob=!**/.bzr', '--glob=!**/.bzr/**',
+      '--glob=!**/.jj', '--glob=!**/.jj/**',
+      '--glob=!**/.sl', '--glob=!**/.sl/**',
+    ])
   })
 
   it('grep: fixed rg --json argv with the pattern in --regexp= form', () => {
@@ -769,6 +812,20 @@ describe('glob results', () => {
       '--glob=!**/.jj', '--glob=!**/.jj/**',
       '--glob=!**/.sl', '--glob=!**/.sl/**',
       '--', 'sub'])
+  })
+
+  it('threads globIncludeIgnored: false through execute to omit --no-ignore and match-all globs', async () => {
+    const { ctx, subprocess } = await setup({ config: { globIncludeIgnored: false } })
+    subprocess.handler = () => runResult('a.ts\n')
+    const result = await call(ctx, 'glob', { pattern: '**/*' })
+    expect(result.isError).toBe(false)
+    expect(subprocess.spawns[0]?.argv).toEqual([rgPath, '--no-config', '--files', '--sort=modified', '--no-require-git', '--hidden',
+      '--glob=!**/.git', '--glob=!**/.git/**',
+      '--glob=!**/.svn', '--glob=!**/.svn/**',
+      '--glob=!**/.hg', '--glob=!**/.hg/**',
+      '--glob=!**/.bzr', '--glob=!**/.bzr/**',
+      '--glob=!**/.jj', '--glob=!**/.jj/**',
+      '--glob=!**/.sl', '--glob=!**/.sl/**'])
   })
 
   it('caps at globMaxResults and saves the FULL sorted list through spillStore', async () => {

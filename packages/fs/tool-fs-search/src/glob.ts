@@ -40,6 +40,8 @@ export const GLOB_VCS_EXCLUDES: readonly string[] = ['.git', '.svn', '.hg', '.bz
 export interface GlobToolCaps {
   /** Whether over-cap pages are sampled across top-level entries instead of taking the modification-time head. */
   sampleOverCapGlobResults: boolean
+  /** Whether `glob` passes `--no-ignore` to search ignored paths (`.gitignore`, `.ignore`). */
+  includeIgnored: boolean
   /** Max paths retained inline; later paths go to the formatted spill file. */
   maxResults: number
   /** Max bytes of serialized `presentationMeta`; trailing paths drop past it. */
@@ -75,23 +77,37 @@ export function parseGlobArgs(args: { pattern: string; path?: string }): GlobInp
 }
 
 /**
+ * True for unconstrained match-all patterns (`*`, `**`, `**\/*`, `**\/**`).
+ * Ripgrep treats any positive `--glob` as an override over `.gitignore`/`.ignore`,
+ * so omitting these when `includeIgnored` is `false` lets ignore files prune
+ * ignored dependency and build directories instead of re-entering them.
+ */
+function isMatchAllGlob(pattern: string): boolean {
+  return pattern === '*' || pattern === '**' || pattern === '**/*' || pattern === '**/**'
+}
+
+/**
  * Build the fixed `rg --files` argv for one `glob` call. Every
  * model-controlled value ({@link GlobInput.pattern}, {@link GlobInput.path})
  * is a plain argv element — no shell layer exists, so no quoting applies; the
  * search root rides behind `--` so a leading-dash path can never be parsed as
- * a flag. `--sort=modified` orders by modification time, `--no-ignore
- * --hidden` searches ignored and hidden files, and
+ * a flag. `--sort=modified` orders by modification time, `--hidden` includes
+ * dotfiles, `--no-ignore` searches ignored files when `includeIgnored` is true
+ * (otherwise `--no-require-git` honors ignore files even outside `.git`), and
  * {@link GLOB_VCS_EXCLUDES} keeps VCS metadata out.
  *
  * @param input - the validated arguments.
+ * @param includeIgnored - whether to include ignored files (`--no-ignore`); defaults to `true`.
  * @returns the complete ripgrep argument vector (excluding the binary itself).
  */
-export function buildGlobCommand(input: GlobInput): string[] {
-  const parts = [
-    '--files',
-    `--glob=${input.pattern}`,
+export function buildGlobCommand(input: GlobInput, includeIgnored = true): string[] {
+  const parts = ['--files']
+  if (includeIgnored || !isMatchAllGlob(input.pattern)) {
+    parts.push(`--glob=${input.pattern}`)
+  }
+  parts.push(
     '--sort=modified',
-    '--no-ignore',
+    includeIgnored ? '--no-ignore' : '--no-require-git',
     '--hidden',
     // Two negated globs per VCS name: the bare form prunes the directory
     // during traversal; the /** form still excludes the contents when the
@@ -101,7 +117,7 @@ export function buildGlobCommand(input: GlobInput): string[] {
       `--glob=!**/${name}`,
       `--glob=!**/${name}/**`,
     ]),
-  ]
+  )
   if (input.path !== undefined) parts.push('--', input.path)
   return parts
 }
@@ -297,22 +313,28 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
   const overCapGuidance = caps.sampleOverCapGlobResults
     ? 'while a larger one is sampled across top-level entries, so it spans the tree instead of one subtree.'
     : 'while a larger one keeps the modification-time-ordered head.'
+  const ignoreGuidance = caps.includeIgnored
+    ? 'include hidden and ignored files'
+    : 'include hidden files while respecting ignore files (such as .gitignore)'
   ctx.systemPrompt.section({
     name: 'tool:glob',
     order: ctx.systemPrompt.getSectionOrder('TOOL_GLOB'),
     text: ({ scope }) => ctx.tools.get('glob', scope) === undefined
       ? ''
       : 'Use the glob tool — not shell find — to discover files by path pattern. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. '
-      + `Results are files only, never directories, and include hidden and ignored files: a result that fits comes back in modification-time order, ${overCapGuidance}`,
+      + `Results are files only, never directories, and ${ignoreGuidance}: a result that fits comes back in modification-time order, ${overCapGuidance}`,
   })
 
   const overCapDescription = caps.sampleOverCapGlobResults
     ? `a larger result instead returns ${caps.maxResults} paths sampled across top-level entries`
     : `a larger result returns the first ${caps.maxResults} paths in modification-time order`
+  const ignoreDescription = caps.includeIgnored
+    ? 'including hidden and ignored files (VCS metadata directories are excluded). '
+    : 'including hidden files while respecting ignore files (such as .gitignore; VCS metadata directories are excluded). '
   const tool = defineTool({
     name: 'glob',
     description: 'Find files whose paths match a glob pattern. Returns matching file paths — never directories — '
-      + 'including hidden and ignored files (VCS metadata directories are excluded). '
+      + ignoreDescription
       + `Up to ${caps.maxResults} paths come back in modification-time order; ${overCapDescription}, `
       + 'says so, and reports where the complete sorted list was saved. This tool does not enumerate directory entries.',
     parameters: {
@@ -344,7 +366,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     },
     async execute(args, exec) {
       const input = parseGlobArgs(args)
-      const run = await runRipgrep(ctx, exec, 'glob', buildGlobCommand(input), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
+      const run = await runRipgrep(ctx, exec, 'glob', buildGlobCommand(input, caps.includeIgnored), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
       const root = input.path === undefined ? '.' : toWorkdirRelative(input.path, run.workdir)
       if (run.noMatches) return { root, paths: [] }
 
