@@ -906,6 +906,14 @@ describe('mapStopReason / mapUsage', () => {
     }))).toMatchObject({ kind: 'error', failure: { code: 'INVALID_REQUEST' } })
     expect(mapStopReason(assistant({
       stopReason: 'error',
+      errorMessage: '{"error":{"code":413,"message":"Request context (~274k tokens) exceeds gateway limit (180k tokens) to protect upstream accounts from suspension. Please reduce prompt or context size.","status":"INVALID_ARGUMENT"}}',
+    }))).toMatchObject({ kind: 'error', failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE } })
+    expect(mapStopReason(assistant({
+      stopReason: 'error',
+      errorMessage: '{"error":{"code":413,"message":"Request context (~150k tokens) exceeds gateway limit (150k tokens) to protect upstream accounts from suspension. Please reduce prompt or context size.","status":"INVALID_ARGUMENT"}}',
+    }))).toMatchObject({ kind: 'error', failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE } })
+    expect(mapStopReason(assistant({
+      stopReason: 'error',
       errorMessage: 'vector length limit exceeded',
     }))).toMatchObject({ kind: 'error', failure: { code: 'PI_AI_ERROR' } })
     expect(mapStopReason(assistant({

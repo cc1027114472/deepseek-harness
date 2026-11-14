@@ -30,7 +30,7 @@ describe('llm-mowan', () => {
 
     const resolved = await ctx.llm.resolveModelInfo('mowan', 'gemini-3.7-flash-high')
     expect(resolved.id).toBe('gemini-3.7-flash-high')
-    expect(resolved.context?.contextWindow).toBe(1000000)
+    expect(resolved.context?.contextWindow).toBe(180000)
     expect(resolved.inputModalities).toEqual(['text', 'image'])
   })
 

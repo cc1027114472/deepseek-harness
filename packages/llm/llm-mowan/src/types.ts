@@ -16,7 +16,7 @@ export interface MowanConfig {
   baseURL?: string
   /** Default per-request output cap (default 32,768). */
   maxTokens?: number
-  /** Positive context capacity used when model has no exact value (default 1,000,000). */
+  /** Positive context capacity used when model has no exact value (default 180,000). */
   defaultContextWindow?: number
   /** Advisory models list for discovery and UI. */
   models?: MowanCatalogModel[]

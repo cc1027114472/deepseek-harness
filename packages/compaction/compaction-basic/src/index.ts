@@ -24,6 +24,7 @@ import {
 } from './config.ts'
 import {
   assertNoActiveCompaction,
+  compactSpanProgressively,
   compactSurfaceRegion,
   selectCompactableRange,
 } from './region.ts'
@@ -301,7 +302,23 @@ export class BasicCompactionEngine extends CompactionEngine {
       }
       const range = selectCompactableRange(agent.session, measurement, 0)
       if (range === null) return null
-      return this.compactRegion(range.start, range.end, agent, signal)
+      return compactSpanProgressively(
+        agent.session,
+        range.start,
+        range.end,
+        (passStart, passEnd, afterLeadingNode) => {
+          if (!afterLeadingNode) return this.compactRegion(passStart, passEnd, agent, signal)
+          return compactSurfaceRegion(
+            this.regionDependencies(),
+            agent.session,
+            passStart,
+            passEnd,
+            agent,
+            { owner: 'current-turn', stability: 'whole-surface', afterLeadingNode: true },
+            signal,
+          )
+        },
+      )
     }
 
     const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
@@ -376,12 +393,14 @@ export class BasicCompactionEngine extends CompactionEngine {
   }
 
   /**
-   * Force one useful idle-session compaction below the pressure threshold, and
-   * resolve only after its standalone marker pair is durably checkpointed.
+   * Force one useful idle-session compaction below the pressure threshold,
+   * invoking optional `toolResultPruner` pre-pruning first and progressive
+   * prefix halving if summarization exceeds context capacity, and resolve only
+   * after the resulting checkpoint or prune-only flush is durable.
    * @param agent - idle agent whose next-turn admission this call reserves.
    * @param signal - cancellation scoped to this compaction request.
    * @param sourceCommandId - initiating command identity for presentation correlation.
-   * @returns the committed result, or `null` when no safe useful range exists.
+   * @returns the committed result, or `null` when no safe compactable range exists.
    */
   override compactNow(
     agent: Agent,
@@ -394,27 +413,44 @@ export class BasicCompactionEngine extends CompactionEngine {
         const operationSignal = AbortSignal.any([agentSignal, signal])
         try {
           operationSignal.throwIfAborted()
+          assertNoActiveCompaction(agent.session, 'manual compaction')
+          const beforePruneGen = agent.session.surface.replaceGeneration
+          const prune = this.ctx.get('toolResultPruner')
+          if (prune !== undefined) {
+            prune.pruneSession(agent.session)
+          }
           const range = selectCompactableRange(
             agent.session,
             this.ctx.tokenMeter.measure(agent.session),
             0,
           )
-          if (range === null) return null
-          return await compactSurfaceRegion(
-            this.regionDependencies(),
+          if (range === null) {
+            if (agent.session.surface.replaceGeneration > beforePruneGen) {
+              await this.ctx.sessions.flush(agent.session)
+            }
+            return null
+          }
+          return await compactSpanProgressively(
             agent.session,
             range.start,
             range.end,
-            agent,
-            {
-              owner: null,
-              stability: 'selected-span',
-              ...sourceCommandId === undefined ? {} : { sourceCommandId },
-              flush: async () => {
-                await this.ctx.sessions.flush(agent.session)
+            (passStart, passEnd, afterLeadingNode) => compactSurfaceRegion(
+              this.regionDependencies(),
+              agent.session,
+              passStart,
+              passEnd,
+              agent,
+              {
+                owner: null,
+                stability: 'selected-span',
+                ...sourceCommandId === undefined ? {} : { sourceCommandId },
+                ...afterLeadingNode ? { afterLeadingNode: true } : {},
+                flush: async () => {
+                  await this.ctx.sessions.flush(agent.session)
+                },
               },
-            },
-            operationSignal,
+              operationSignal,
+            ),
           )
         } catch (error: unknown) {
           if (agentSignal.aborted && operationSignal.reason === agentSignal.reason) {

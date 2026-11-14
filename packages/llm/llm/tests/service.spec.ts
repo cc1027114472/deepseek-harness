@@ -120,6 +120,11 @@ describe('LlmRuntime', () => {
     expect(isContextWindowExceededError('input is too long for this model')).toBe(true)
     expect(isContextWindowExceededError('request too large for model context')).toBe(true)
     expect(isContextWindowExceededError('input exceeds the model context window limit')).toBe(true)
+    expect(isContextWindowExceededError(
+      'Request context (~274k tokens) exceeds gateway limit (180k tokens) to protect upstream accounts from suspension. Please reduce prompt or context size.',
+    )).toBe(true)
+    expect(isContextWindowExceededError('Prompt context exceeds maximum cap')).toBe(true)
+    expect(isContextWindowExceededError('Please reduce prompt or context size.')).toBe(true)
   })
 
   it('does not mistake unrelated input validation for context-window overflow', () => {
@@ -127,6 +132,8 @@ describe('LlmRuntime', () => {
     expect(isContextWindowExceededError('invalid input: temperature exceeds maximum allowed value')).toBe(false)
     expect(isContextWindowExceededError('input exceeds maximum allowed value')).toBe(false)
     expect(isContextWindowExceededError('context window size must be positive')).toBe(false)
+    expect(isContextWindowExceededError('HTTP 413: Payload Too Large')).toBe(false)
+    expect(isContextWindowExceededError('Failed to buffer the request body: length limit exceeded')).toBe(false)
   })
 
   it('distinguishes exhausted account quota from transient rate limiting', () => {

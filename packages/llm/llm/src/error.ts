@@ -79,6 +79,15 @@ const EXCEEDS_MODEL_CONTEXT = new RegExp(
   'i',
 )
 
+/** Context/prompt subjects exceeding a downstream limit, cap, or capacity. */
+const CONTEXT_EXCEEDS_LIMIT = new RegExp(
+  String.raw`\b(?:(?:request|prompt|input|model)\s+)?context(?:\s+(?:length|window|size|tokens?))?\b.{0,40}`
+  + String.raw`\b(?:exceed(?:s|ed)?|overflows?|is\s+larger\s+than)\b.{0,40}`
+  + String.raw`\b(?:(?:the|this|allowed|max(?:imum)?|gateway|model(?:'s)?|provider)\s+){0,3}`
+  + String.raw`(?:limit|cap|maximum|capacity)\b`,
+  'i',
+)
+
 /**
  * Recognize the context-overflow wording used by OpenAI-compatible providers
  * and library adapters. Adapters pass all available provider code, type, and
@@ -92,6 +101,8 @@ export function isContextWindowExceededError(detail: string): boolean {
     || TOO_LARGE_FOR_CONTEXT.test(detail)
     || /\b(?:input|prompt|request)\s+(?:is\s+)?too\s+(?:long|large)\s+for\s+(?:this|the)\s+model\b/i.test(detail)
     || EXCEEDS_MODEL_CONTEXT.test(detail)
+    || CONTEXT_EXCEEDS_LIMIT.test(detail)
+    || /\breduce\s+(?:your\s+)?(?:prompt|context)(?:\s+(?:or|and)\s+(?:prompt|context))?\s+(?:size|length)\b/i.test(detail)
 }
 
 /**

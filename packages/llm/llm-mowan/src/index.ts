@@ -44,6 +44,7 @@ export const PROVIDER = 'mowan'
 export const PUBLIC_BASE_URL = 'https://ukapi.cc/v1beta'
 export const DEFAULT_API_KEY_ENV = 'MOWAN_API_KEY'
 export const FALLBACK_API_KEY_ENV = 'AAAA_API_KEY'
+const DEFAULT_CONTEXT_WINDOW = 180000
 
 export const DEFAULT_MODELS: MowanCatalogModel[] = [
   { id: 'gemini-3.7-flash-high', name: 'gemini-3.7-flash-high', inputModalities: ['text', 'image'] },
@@ -67,7 +68,7 @@ export const Config = z.object({
   apiKeyEnv: z.string().role('credential-ref').default(DEFAULT_API_KEY_ENV).volatile(),
   baseURL: z.string().default(PUBLIC_BASE_URL).volatile(),
   maxTokens: z.number().step(1).min(1).default(32768).volatile(),
-  defaultContextWindow: z.number().step(1).min(1).default(1000000).volatile(),
+  defaultContextWindow: z.number().step(1).min(1).default(DEFAULT_CONTEXT_WINDOW).volatile(),
   models: z.array(catalogModel).default(DEFAULT_MODELS).volatile(),
   streamIdleTimeoutMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS).default(DEFAULT_STREAM_IDLE_TIMEOUT_MS).volatile(),
   retryPolicy: RetryPolicySchema.volatile(),
@@ -105,7 +106,7 @@ export function apply(ctx: Context, config: unknown): void {
       models: models.map((m): PiAiModelProfile => ({
         id: m.id,
         name: m.name ?? m.id,
-        contextWindow: m.contextWindow ?? conf.defaultContextWindow ?? 1000000,
+        contextWindow: m.contextWindow ?? conf.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
         maxTokens: m.maxTokens ?? conf.maxTokens ?? 32768,
         input: m.inputModalities ?? ['text', 'image'],
       })),

@@ -11,7 +11,7 @@ Registers the `mowan` provider route on `ctx.llm` as the first-class native prov
   config:
     apiKeyEnv: MOWAN_API_KEY # default; fallback to AAAA_API_KEY if absent
     baseURL: https://ukapi.cc/v1beta
-    defaultContextWindow: 1000000
+    defaultContextWindow: 180000
     maxTokens: 32768
     streamIdleTimeoutMs: 300000
     models:

@@ -1913,6 +1913,186 @@ describe('automatic listener and loader composition', () => {
     expect(warnings).toContainEqual(expect.stringContaining('retrying from the replacement surface'))
   })
 
+  it('halves the prefix on summarizer CONTEXT_WINDOW_EXCEEDED and rolls forward cleanly', async () => {
+    const ctx = createContext(10_000)
+    const compact = new TestCompactionEngine(ctx, {
+      headroomTokens: 0,
+      maxTokens: 8192,
+      thresholdRatio: 1,
+      retainTokens: 900,
+    })
+    const summarizeBase = compact.summarize.bind(compact)
+    vi.spyOn(compact, 'summarize').mockImplementation(async (input, owner, signal) => {
+      if (input.messages.length > 4) {
+        throw Object.assign(
+          new Error('Request context (~274k tokens) exceeds gateway limit (180k tokens). Please reduce prompt or context size.'),
+          { code: CONTEXT_WINDOW_EXCEEDED_CODE },
+        )
+      }
+      return summarizeBase(input, owner, signal)
+    })
+    const session = conversation(4)
+    const lastSurfaceNode = session.surface.nodes.at(-1)!
+
+    expect(await recover(ctx, agent(session, MODEL), overflow())).toBe(true)
+    expect(compact.calls.map(call => call.input.messages.length)).toEqual([3, 2, 4])
+    expect(session.surface.nodes.at(-1)).toBe(lastSurfaceNode)
+    expect(session.surface.nodes).toHaveLength(2)
+    const ends = session.snapshotEvents().filter(event => event.type === 'compaction/end')
+    expect(ends).toHaveLength(3)
+    expect(ends.every(event => event.data.error === undefined)).toBe(true)
+  })
+
+  it('falls back to the first balanced boundary when half of tokens sits inside an oversized leading unit', async () => {
+    const ctx = createContext(20_000)
+    const compact = new TestCompactionEngine(ctx, {
+      headroomTokens: 0,
+      maxTokens: 8192,
+      thresholdRatio: 1,
+      retainTokens: 900,
+    })
+    const session = Session.create(SessionId('oversized-leading-unit'))
+    const callId = ToolCallId('lead-call')
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    session.append('request/header', {
+      header: { config: { provider: MODEL, model: MODEL } },
+      reason: 'initial',
+    })
+    session.append('assistant/message', {
+      stream: [],
+      turn: 1,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'tool-call', id: callId, name: 'read', arguments: '{}' }],
+        source: { kind: 'model', provider: MODEL, model: MODEL },
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('tool/call', { turn: 1, step: 1, callId, name: 'read', arguments: '{}' })
+    session.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({
+        callId,
+        content: [{ type: 'text', text: 'A'.repeat(6_000) }],
+        isError: false,
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn: 1, step: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    session.append('turn/start', { turn: 2 })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'B'.repeat(400) }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('step/start', { turn: 2, step: 1 })
+    session.append('assistant/message', {
+      stream: [],
+      turn: 2,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'C'.repeat(400) }],
+        source: { kind: 'model', provider: MODEL, model: MODEL },
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn: 2, step: 1 })
+    session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+
+    session.append('turn/start', { turn: 3 })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'tail' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    const baseSummarize = compact.summarize.bind(compact)
+    vi.spyOn(compact, 'summarize').mockImplementation(async (input, owner, signal) => {
+      if (input.messages.length > 3) {
+        throw Object.assign(new Error('gateway 413'), { code: CONTEXT_WINDOW_EXCEEDED_CODE })
+      }
+      return baseSummarize(input, owner, signal)
+    })
+
+    expect(await recover(ctx, agent(session, MODEL), overflow())).toBe(true)
+    expect(compact.calls.map(call => call.input.messages.length)).toEqual([2, 3])
+    expect(session.surface.nodes).toHaveLength(2)
+  })
+
+  it('stops rolling cleanly on an indivisible oversized suffix and preserves committed prefix progress', async () => {
+    const ctx = createContext(20_000)
+    const compact = new TestCompactionEngine(ctx, {
+      headroomTokens: 0,
+      maxTokens: 8192,
+      thresholdRatio: 1,
+      retainTokens: 900,
+    })
+    const session = oversizedToolResult(3_000, true)
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'trailing turn' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const baseSummarize = compact.summarize.bind(compact)
+    vi.spyOn(compact, 'summarize').mockImplementation(async (input, owner, signal) => {
+      if (summarizedText(input).includes('XXXX')) {
+        throw Object.assign(new Error('gateway 413 on huge tool pair'), { code: CONTEXT_WINDOW_EXCEEDED_CODE })
+      }
+      return baseSummarize(input, owner, signal)
+    })
+
+    expect(await recover(ctx, agent(session, MODEL), overflow())).toBe(true)
+    expect(compact.calls).toHaveLength(1)
+    const lastEnd = session.snapshotEvents().findLast(event => event.type === 'compaction/end')
+    expect(lastEnd?.data.error).toContain('gateway 413 on huge tool pair')
+  })
+
+  it('rethrows non-overflow errors on roll-forward while letting prior progress authorize retry', async () => {
+    const ctx = createContext(20_000)
+    const warnings: string[] = []
+    ctx.logger.warn = ((message: string) => void warnings.push(message)) as typeof ctx.logger.warn
+    const compact = new TestCompactionEngine(ctx, {
+      headroomTokens: 0,
+      maxTokens: 8192,
+      thresholdRatio: 1,
+      retainTokens: 900,
+    })
+    const baseSummarize = compact.summarize.bind(compact)
+    let pass = 0
+    vi.spyOn(compact, 'summarize').mockImplementation(async (input, owner, signal) => {
+      pass += 1
+      if (pass === 1) {
+        throw Object.assign(new Error('gateway 413 pass 1'), { code: CONTEXT_WINDOW_EXCEEDED_CODE })
+      }
+      if (pass === 2) {
+        return baseSummarize(input, owner, signal)
+      }
+      throw new Error('pass 2 upstream 500')
+    })
+
+    expect(await recover(ctx, agent(conversation(4), MODEL), overflow())).toBe(true)
+    expect(warnings).toContainEqual(expect.stringContaining('pass 2 upstream 500'))
+  })
+
+  it('stops prefix halving immediately when a single compactable node exceeds capacity', async () => {
+    const ctx = createContext(10_000)
+    const warnings: string[] = []
+    ctx.logger.warn = ((message: string) => void warnings.push(message)) as typeof ctx.logger.warn
+    const compact = new TestCompactionEngine(ctx, {
+      headroomTokens: 0,
+      maxTokens: 8192,
+      thresholdRatio: 1,
+      retainTokens: 900,
+    })
+    compact.error = Object.assign(new Error('single node exceeds gateway cap'), { code: CONTEXT_WINDOW_EXCEEDED_CODE })
+    // conversation(1) has 2 surface nodes (`u1`, `a1`); selectCompactableRange(..., 0) selects only [`u1`].
+    const session = conversation(1)
+
+    expect(await recover(ctx, agent(session, MODEL), overflow())).toBe(false)
+    expect(compact.calls).toHaveLength(1)
+    expect(warnings).toContainEqual(expect.stringContaining('single node exceeds gateway cap'))
+  })
+
   it('lets cancellation win when summary throws after a durable prune', async () => {
     const ctx = createContext(10_000)
     const controller = new AbortController()

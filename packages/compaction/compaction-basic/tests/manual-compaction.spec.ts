@@ -10,12 +10,17 @@ import * as AgentInvariant from '@deepseek-ai/dsh-agent/invariant'
 import * as AgentLoopInvariant from '@deepseek-ai/dsh-agent-loop/invariant'
 import * as CompactionInvariant from '@deepseek-ai/dsh-compaction/invariant'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
+import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 import { CompactionId, isCompactCheckpointSource, ManualCompactionError } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
 import {
+  CONTEXT_WINDOW_EXCEEDED_CODE,
   createAssistantMessage,
+  createMessage,
+  createToolResultMessage,
   createUserMessage,
   LlmAdapter,
+  ToolCallId,
 } from '@deepseek-ai/dsh-llm'
 import type {
   ContentBlock,
@@ -941,6 +946,117 @@ describe('compactNow transaction and failure classification', () => {
     gate.resolve()
     compact.gate = undefined
     await expect(region).resolves.toMatchObject({ shadowedSeqs: nodes.slice(0, 2) })
+  })
+
+  it('prunes oversized tool results before manual /compact selects and summarizes history', async () => {
+    const { ctx, compact, flushes } = detachedService()
+    void new ToolResultPruner(ctx, { thresholdChars: 100, headChars: 20, tailChars: 10 })
+
+    const session = closedConversation(2)
+    const callId = ToolCallId('manual-prune-call')
+    const turn = 3
+    session.append('turn/start', { turn })
+    session.append('step/start', { turn, step: 1 })
+    session.append('assistant/message', {
+      stream: [],
+      turn,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'tool-call', id: callId, name: 'read', arguments: '{}' }],
+        source: { kind: 'model', provider: MODEL, model: MODEL },
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('tool/call', { turn, step: 1, callId, name: 'read', arguments: '{}' })
+    session.append('tool/result', {
+      turn,
+      step: 1,
+      message: createToolResultMessage({
+        callId,
+        content: [{ type: 'text', text: 'Z'.repeat(3_000) }],
+        isError: false,
+      }),
+      meta: { presentation: 'preserved' },
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn, step: 1 })
+    session.append('turn/end', { turn, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 4 })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'latest question' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 4, reason: { kind: 'completed' } })
+
+    const result = await compact.compactNow(fakeAgent(session, () => () => undefined), SIGNAL)
+    expect(result).not.toBeNull()
+    expect(compact.calls).toHaveLength(1)
+    const summaryText = compact.calls[0]!.messages
+      .flatMap(m => m.content)
+      .map(b => b.type === 'text' ? b.text : '')
+      .join('\n')
+    expect(summaryText).toContain('tool result middle pruned')
+    expect(flushes()).toBe(1)
+  })
+
+  it('flushes pruned tool results and returns null when no compactable prefix remains after /compact prune', async () => {
+    const { ctx, compact, flushes } = detachedService()
+    void new ToolResultPruner(ctx, { thresholdChars: 100, headChars: 20, tailChars: 10 })
+
+    const session = Session.create(SessionId('manual-prune-only'))
+    const callId = ToolCallId('single-oversized')
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    session.append('request/header', { header: { config: { provider: MODEL, model: MODEL } }, reason: 'initial' })
+    session.append('assistant/message', {
+      stream: [],
+      turn: 1,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'tool-call', id: callId, name: 'read', arguments: '{}' }],
+        source: { kind: 'model', provider: MODEL, model: MODEL },
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('tool/call', { turn: 1, step: 1, callId, name: 'read', arguments: '{}' })
+    session.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({
+        callId,
+        content: [{ type: 'text', text: 'P'.repeat(3_000) }],
+        isError: false,
+      }),
+      meta: { presentation: 'preserved' },
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn: 1, step: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const result = await compact.compactNow(fakeAgent(session, () => () => undefined), SIGNAL)
+    expect(result).toBeNull()
+    expect(session.surface.replaceGeneration).toBe(1)
+    expect(compact.calls).toHaveLength(0)
+    expect(flushes()).toBe(1)
+  })
+
+  it('halves prefix and rolls forward during manual /compact on gateway CONTEXT_WINDOW_EXCEEDED', async () => {
+    const { compact, flushes } = detachedService()
+    const session = closedConversation(4)
+    const baseSummarize = compact.summarize.bind(compact)
+    vi.spyOn(compact, 'summarize').mockImplementation(async (input, owner, signal) => {
+      if (input.messages.length > 4) {
+        throw Object.assign(
+          new Error('Request context (~150k tokens) exceeds gateway limit (150k tokens). Please reduce prompt or context size.'),
+          { code: CONTEXT_WINDOW_EXCEEDED_CODE },
+        )
+      }
+      return baseSummarize(input, owner, signal)
+    })
+
+    const result = await compact.compactNow(fakeAgent(session, () => () => undefined), SIGNAL)
+    expect(result).not.toBeNull()
+    expect(session.surface.nodes).toHaveLength(2)
+    expect(session.snapshotEvents().filter(event => event.type === 'compaction/end')).toHaveLength(3)
+    expect(flushes()).toBe(3)
   })
 
   it('allows manual compaction to succeed even when summary is larger than shadowed content', async () => {

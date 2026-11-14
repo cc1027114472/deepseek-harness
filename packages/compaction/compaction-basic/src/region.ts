@@ -16,7 +16,7 @@ import {
 } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
-import { createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
 import type { Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
@@ -61,6 +61,8 @@ interface CompactionTransactionOptions {
   readonly flush?: () => Promise<void>
   /** Manual command that initiated this transaction, when present. */
   readonly sourceCommandId?: CommandId
+  /** Require shrinking past surface index 0 so a carry-over checkpoint makes forward progress. */
+  readonly afterLeadingNode?: boolean
 }
 
 interface CompactionEntryState {
@@ -227,6 +229,7 @@ export async function compactSurfaceRegion(
       compactionId,
       options.sourceCommandId,
       assertStable,
+      options.afterLeadingNode === true,
       signal,
     )
     if (options.owner === null) signal?.throwIfAborted()
@@ -383,6 +386,90 @@ function prepareCompaction(
   }
 }
 
+/** Whether a summarization failure came from exceeding the provider's prompt capacity. */
+function isContextWindowExceededFailure(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === CONTEXT_WINDOW_EXCEEDED_CODE
+}
+
+/**
+ * Select a strictly shorter balanced leading prefix when summarization fails
+ * with `CONTEXT_WINDOW_EXCEEDED`. Halves by route token mass when a valid split
+ * exists at or below half, otherwise falls back to the earliest balanced split.
+ */
+function selectHalvedPrefixEnd(
+  session: Session,
+  prepared: PreparedCompaction,
+  afterLeadingNode: boolean,
+): SessionSeq | null {
+  const seqs = prepared.shadowedSeqs
+  const minOffset = afterLeadingNode ? 1 : 0
+  if (seqs.length - 1 <= minOffset) return null
+
+  const halfTokens = Math.floor(prepared.shadowedRouteTokenCount / 2)
+  let cumulativeTokens = 0
+  let firstBalanced: SessionSeq | null = null
+  let bestWithinHalf: SessionSeq | null = null
+  for (let offset = 0; offset < seqs.length - 1; offset += 1) {
+    // selectedNodes has the exact same length as shadowedSeqs.
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    cumulativeTokens += prepared.selectedNodes[offset]!.tokens
+    if (offset < minOffset) continue
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    const candidate = seqs[offset]!
+    if (!toolPairingBalancedAfter(session, candidate)) continue
+    firstBalanced ??= candidate
+    if (cumulativeTokens <= halfTokens) {
+      bestWithinHalf = candidate
+    } else {
+      break
+    }
+  }
+  return bestWithinHalf ?? firstBalanced
+}
+
+/**
+ * Compact `[start, end]` across balanced leading prefixes when summarization
+ * encounters `CONTEXT_WINDOW_EXCEEDED`, rolling forward from each replacement
+ * checkpoint until `end` is covered or an indivisible suffix cannot fit.
+ * @param session - session whose surface is compacted.
+ * @param start - inclusive first surface-node seq.
+ * @param end - inclusive target last surface-node seq.
+ * @param runPass - runs one compaction transaction over `(passStart, passEnd, afterLeadingNode)`.
+ * @returns the latest durably committed compaction result.
+ */
+export async function compactSpanProgressively(
+  session: Session,
+  start: SessionSeq,
+  end: SessionSeq,
+  runPass: (
+    passStart: SessionSeq,
+    passEnd: SessionSeq,
+    afterLeadingNode: boolean,
+  ) => Promise<CompactionResult>,
+): Promise<CompactionResult> {
+  let cursorStart = start
+  let afterLeadingNode = false
+  let lastResult: CompactionResult | undefined
+  for (;;) {
+    const startIdx = session.surface.nodes.indexOf(cursorStart)
+    let result: CompactionResult
+    try {
+      result = await runPass(cursorStart, end, afterLeadingNode)
+    } catch (error: unknown) {
+      if (lastResult !== undefined && isContextWindowExceededFailure(error)) {
+        return lastResult
+      }
+      throw error
+    }
+    lastResult = result
+    if (result.shadowedRange.end === end) return result
+    // The committed transaction replaced [startIdx .. prefixEnd] with one checkpoint at startIdx.
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    cursorStart = session.surface.nodes[startIdx]!
+    afterLeadingNode = true
+  }
+}
+
 /** Run the summarizer and frame its replacement checkpoint. */
 async function summarizeCompaction(
   dependencies: RegionDependencies,
@@ -391,6 +478,7 @@ async function summarizeCompaction(
   compactionId: CompactionResult['compactionId'],
   sourceCommandId: CommandId | undefined,
   assertStable: StabilityCheck,
+  afterLeadingNode: boolean,
   signal?: AbortSignal,
 ): Promise<SummarizedCompaction> {
   let summaryResult: SummaryResult
@@ -402,7 +490,18 @@ async function summarizeCompaction(
     } catch (error: unknown) {
       if (signal?.aborted === true) throw error
       assertStable(dependencies, agent.session, prepared)
-      if (!dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) throw error
+      if (!dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) {
+        const halvedEnd = isContextWindowExceededFailure(error)
+          ? selectHalvedPrefixEnd(agent.session, prepared, afterLeadingNode)
+          : null
+        if (halvedEnd === null) throw error
+        prepared = prepareCompaction(
+          dependencies,
+          agent.session,
+          validateSurfaceRegion(agent.session, prepared.start, halvedEnd),
+        )
+        continue
+      }
       prepared = prepareCompaction(dependencies, agent.session,
         validateSurfaceRegion(agent.session, prepared.start, prepared.end))
     }
