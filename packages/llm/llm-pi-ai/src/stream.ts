@@ -65,8 +65,8 @@ function classifyJsonParseFailure(message: string): string | undefined {
   const preview = JSON_SYNTAX_PREVIEW.exec(message)?.[1]
   if (preview === undefined) return undefined
   if (/^(?:all accoun|all pool a|too many r|rate limit)/i.test(preview)) return 'RATE_LIMIT'
-  if (/^(?:<!doctype|<html|bad gatewa|service un|upstream |no availab)/i.test(preview)) return 'SERVER'
-  if (/^gateway ti/i.test(preview)) return 'TIMEOUT'
+  if (/^(?:<!doctype|<html|bad gatewa|service (?:un|is|te)|internal s|server err|overloaded|proxy erro|upstream |no availab)/i.test(preview)) return 'SERVER'
+  if (/^(?:gateway|request) ti/i.test(preview)) return 'TIMEOUT'
   if (/^(?:unauthoriz|forbidden)/i.test(preview)) return 'AUTH'
   if (preview === '[DONE]') return 'TRANSPORT'
   return undefined
