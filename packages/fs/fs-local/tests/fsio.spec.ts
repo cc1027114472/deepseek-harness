@@ -942,15 +942,63 @@ describe('applyLiteralEdit', () => {
   })
 
   it('rejects zero matches', () => {
-    expect(() => applyLiteralEdit('a b c', 'z', 'X', false, 'f')).toThrow(expect.objectContaining({ code: 'FS_EDIT_NOT_FOUND' }))
+    let caught: unknown
+    try {
+      applyLiteralEdit('a b c', 'z', 'X', false, 'f')
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({
+      code: 'FS_EDIT_NOT_FOUND',
+      message: 'old_string was not found in "f"; verify exact whitespace, indentation, and blank lines against a recent read',
+    })
   })
 
   it('rejects an empty oldString without scanning forever', () => {
     expect(() => applyLiteralEdit('a b c', '', 'X', false, 'f')).toThrow(expect.objectContaining({ code: 'FS_EDIT_NOT_FOUND' }))
   })
 
-  it('rejects multiple matches without replaceAll', () => {
-    expect(() => applyLiteralEdit('a a a', 'a', 'X', false, 'f')).toThrow(expect.objectContaining({ code: 'FS_AMBIGUOUS_EDIT' }))
+  it('rejects multiple matches without replaceAll and names their line numbers', () => {
+    let caught: unknown
+    try {
+      applyLiteralEdit('a a a', 'a', 'X', false, 'f')
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({
+      code: 'FS_AMBIGUOUS_EDIT',
+      message: 'old_string matched 3 times in "f" (lines 1, 1, 1); include more surrounding context in old_string to target one match, or set replace_all to true only if every occurrence should change',
+    })
+  })
+
+  it('reports 1-based line numbers across multiline matches and caps oversized lists', () => {
+    let multiline: unknown
+    try {
+      applyLiteralEdit('first\ntarget = 1\nmiddle\n\ntarget = 1\n', 'target = 1', 'target = 2', false, 'm')
+    } catch (error) {
+      multiline = error
+    }
+    expect(multiline).toBeInstanceOf(FsError)
+    if (!(multiline instanceof FsError)) {
+      throw new Error('Expected FsError')
+    }
+    expect(multiline.code).toBe('FS_AMBIGUOUS_EDIT')
+    expect(multiline.message).toContain('(lines 2, 5)')
+
+    const many = Array.from({ length: 23 }, (_, i) => `dup ${i}`).join('\n')
+    let capped: unknown
+    try {
+      applyLiteralEdit(many, 'dup', 'one', false, 'many')
+    } catch (error) {
+      capped = error
+    }
+    const expectedLines = Array.from({ length: 20 }, (_, i) => String(i + 1)).join(', ')
+    expect(capped).toBeInstanceOf(FsError)
+    if (!(capped instanceof FsError)) {
+      throw new Error('Expected FsError')
+    }
+    expect(capped.code).toBe('FS_AMBIGUOUS_EDIT')
+    expect(capped.message).toContain(`(lines ${expectedLines}, and 3 more)`)
   })
 
   it('replaces all matches with replaceAll', () => {

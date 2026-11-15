@@ -14,7 +14,7 @@ import { join, parse, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
-import { FsVersion } from '@deepseek-ai/dsh-fs'
+import { FsError, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 
 let dir: string
@@ -729,6 +729,24 @@ describe('editText', () => {
       .rejects.toMatchObject({ code: 'FS_EDIT_NOT_FOUND' })
     await expect(fs.editText(target, { oldString: 'a', newString: 'X', replaceAll: false }, { version }))
       .rejects.toMatchObject({ code: 'FS_AMBIGUOUS_EDIT' })
+  })
+
+  it('reports matching 1-based line numbers on ambiguous edits', async () => {
+    await writeFile(join(dir, 'multi.txt'), 'class A:\r\n  x = 1\r\n\r\nclass B:\r\n  x = 1\r\n')
+    const target = await fs.resolve('multi.txt')
+    const version = await versionOf(target)
+    let caught: unknown
+    try {
+      await fs.editText(target, { oldString: '  x = 1', newString: '  x = 2', replaceAll: false }, { version })
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(FsError)
+    if (!(caught instanceof FsError)) {
+      throw new Error('Expected FsError')
+    }
+    expect(caught.code).toBe('FS_AMBIGUOUS_EDIT')
+    expect(caught.message).toContain('(lines 2, 5)')
   })
 
   it('replaces all matches with replaceAll', async () => {

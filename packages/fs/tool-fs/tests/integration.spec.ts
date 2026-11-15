@@ -198,12 +198,14 @@ describe('default deployment (with dsh-fs-observation-policy)', () => {
     })
 
     it('rejects an ambiguous match without replace_all', async () => {
-      await writeFile(join(dir, 'a.txt'), 'a a a')
+      await writeFile(join(dir, 'a.txt'), 'class Batch:\n  x = 1\n\nclass Single:\n  x = 1\n')
       await call('read', { file_path: 'a.txt' })
-      const result = await call('edit', { file_path: 'a.txt', old_string: 'a', new_string: 'b' })
+      const result = await call('edit', { file_path: 'a.txt', old_string: '  x = 1', new_string: '  x = 2' })
       expect(result.isError).toBe(true)
       expect(result.error).toMatchObject({ info: { code: 'FS_AMBIGUOUS_EDIT' } })
-      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('a a a')
+      expect(text(result)).toContain('(lines 2, 5)')
+      expect(text(result)).toContain('only if every occurrence should change')
+      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('class Batch:\n  x = 1\n\nclass Single:\n  x = 1\n')
     })
 
     it('replaces all matches with replace_all', async () => {

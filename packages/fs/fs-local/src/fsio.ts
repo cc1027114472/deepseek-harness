@@ -703,15 +703,41 @@ function restoreLineEndings(content: string, lineEndings: LineEndings): string {
   return lineEndings === 'LF' ? content : normalizeLineEndings(content).split('\n').join('\r\n')
 }
 
-function countOccurrences(content: string, needle: string): number {
+/** Maximum match line numbers included in `FS_AMBIGUOUS_EDIT` diagnostics. */
+const AMBIGUOUS_MATCH_LINE_CAP = 20
+
+/**
+ * Count non-overlapping occurrences of `needle` in LF-normalized `content` and record the
+ * 1-based starting line number of up to {@link AMBIGUOUS_MATCH_LINE_CAP} matches in one pass.
+ */
+function collectMatchLines(content: string, needle: string): { count: number; lines: number[] } {
+  const lines: number[] = []
   let count = 0
   let index = 0
+  let line = 1
+  let lineCursor = 0
   while (true) {
     const found = content.indexOf(needle, index)
-    if (found === -1) return count
+    if (found === -1) return { count, lines }
     count += 1
+    if (lines.length < AMBIGUOUS_MATCH_LINE_CAP) {
+      while (true) {
+        const nl = content.indexOf('\n', lineCursor)
+        if (nl === -1 || nl >= found) break
+        line += 1
+        lineCursor = nl + 1
+      }
+      lines.push(line)
+    }
     index = found + needle.length
   }
+}
+
+function formatMatchLines(count: number, lines: readonly number[]): string {
+  const listed = lines.join(', ')
+  return count > lines.length
+    ? `lines ${listed}, and ${count - lines.length} more`
+    : `lines ${listed}`
 }
 
 /**
@@ -802,7 +828,9 @@ export async function readTextForDiff(
 
 /**
  * Apply a literal replacement to LF-normalized content. Empty or missing search text throws
- * `FS_EDIT_NOT_FOUND`; multiple matches throw `FS_AMBIGUOUS_EDIT` unless `replaceAll` is true.
+ * `FS_EDIT_NOT_FOUND` with a whitespace/context check hint; multiple matches throw
+ * `FS_AMBIGUOUS_EDIT` with matching 1-based line numbers (up to {@link AMBIGUOUS_MATCH_LINE_CAP})
+ * unless `replaceAll` is true.
  * @param content - the current file content, already LF-normalized.
  * @param oldString - literal text to find; CRLF inside it is normalized to LF before
  *   matching.
@@ -823,14 +851,20 @@ export function applyLiteralEdit(
     throw new FsError('old_string must be a non-empty string', 'FS_EDIT_NOT_FOUND')
   }
   const newNorm = normalizeLineEndings(newString)
-  const replacements = countOccurrences(content, oldNorm)
-  if (replacements === 0) {
-    throw new FsError(`old_string was not found in "${displayPath}"`, 'FS_EDIT_NOT_FOUND')
+  const matches = collectMatchLines(content, oldNorm)
+  if (matches.count === 0) {
+    throw new FsError(
+      `old_string was not found in "${displayPath}"; verify exact whitespace, indentation, and blank lines against a recent read`,
+      'FS_EDIT_NOT_FOUND',
+    )
   }
-  if (!replaceAll && replacements > 1) {
-    throw new FsError(`old_string matched ${replacements} times in "${displayPath}"; provide a more specific old_string or set replace_all to true`, 'FS_AMBIGUOUS_EDIT')
+  if (!replaceAll && matches.count > 1) {
+    throw new FsError(
+      `old_string matched ${matches.count} times in "${displayPath}" (${formatMatchLines(matches.count, matches.lines)}); include more surrounding context in old_string to target one match, or set replace_all to true only if every occurrence should change`,
+      'FS_AMBIGUOUS_EDIT',
+    )
   }
-  return { content: content.split(oldNorm).join(newNorm), replacements }
+  return { content: content.split(oldNorm).join(newNorm), replacements: matches.count }
 }
 
 export { normalizeLineEndings, restoreLineEndings }
