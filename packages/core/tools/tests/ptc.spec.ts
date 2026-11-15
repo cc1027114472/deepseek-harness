@@ -2572,7 +2572,6 @@ describe('per-program execution controls', () => {
         callId: ToolCallId('py-syntax'),
         name: RUN_CODE_NAME,
         arguments: { code: '# comment\nx = 1', description: 'Run python' },
-        agent: pyState.agent,
         signal: testToolSignal,
       })
       expect(JSON.stringify(pyRuntimeResult.content)).not.toContain('not Python')
