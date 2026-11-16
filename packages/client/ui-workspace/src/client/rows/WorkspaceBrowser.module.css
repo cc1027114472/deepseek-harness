@@ -127,7 +127,7 @@
 }
 
 .listModeTabActive {
-  background: var(--dsw-alias-bg-primary, var(--dsw-alias-interactive-bg-hover));
+  background: var(--dsw-alias-markdown-code-segment-selected);
   color: var(--dsw-alias-label-primary);
 }
 

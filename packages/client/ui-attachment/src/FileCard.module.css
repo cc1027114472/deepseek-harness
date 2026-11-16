@@ -6,15 +6,15 @@
   width: 240px;
   height: 64px;
   padding: 0 12px;
-  border: 0.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.12));
+  border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: 16px;
-  background: var(--dsw-specific-input-major, transparent);
+  background: var(--dsw-specific-input-major);
   box-sizing: border-box;
   text-align: left;
 }
 
 .failed {
-  border-color: var(--dsw-alias-state-error-primary, #d54941);
+  border-color: var(--dsw-alias-state-error-primary);
 }
 
 .icon {
@@ -72,13 +72,13 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  color: var(--dsw-alias-label-tertiary, rgba(0, 0, 0, 0.45));
+  color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
   line-height: 15px;
 }
 
 .metaFailed {
-  color: var(--dsw-alias-state-error-primary, #d54941);
+  color: var(--dsw-alias-state-error-primary);
 }
 
 .remove {
@@ -94,8 +94,8 @@
   border: none;
   border-radius: 50%;
   corner-shape: round;
-  background: var(--dsw-alias-button-contrast-fill, rgba(0, 0, 0, 0.72));
-  color: var(--dsw-alias-label-primary-inverted, #fff);
+  background: var(--dsw-alias-button-contrast-fill);
+  color: var(--dsw-alias-label-primary-inverted);
   opacity: 0;
   cursor: pointer;
   transition: opacity 0.2s ease-in-out;
@@ -124,8 +124,8 @@
 }
 
 .removeFailed {
-  background: var(--dsw-alias-state-error-primary, #d54941);
-  color: #fff;
+  background: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-static-neutral-00);
   opacity: 1;
 }
 
@@ -137,7 +137,7 @@
   overflow: hidden;
   height: 2px;
   border-radius: 1px;
-  background: var(--dsw-alias-fill-tertiary, rgba(0, 0, 0, 0.08));
+  background: var(--dsw-alias-bg-skeleton);
 }
 
 .progressBar {
@@ -145,7 +145,7 @@
   width: 35%;
   height: 100%;
   border-radius: inherit;
-  background: var(--dsw-alias-brand-primary, #4d6bfe);
+  background: var(--dsw-alias-state-business-primary);
   animation: file-card-progress 1.2s ease-in-out infinite alternate;
 }
 
@@ -156,10 +156,4 @@
 @keyframes file-card-progress {
   from { transform: translateX(-70%); }
   to { transform: translateX(220%); }
-}
-
-@media (pointer: coarse) {
-  .remove {
-    opacity: 1;
-  }
 }

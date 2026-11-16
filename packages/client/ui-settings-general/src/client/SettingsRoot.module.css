@@ -266,7 +266,7 @@
     padding: 8px 12px !important;
     gap: 8px !important;
     overflow-x: auto !important;
-    border-bottom: 1px solid var(--dsw-alias-border-l1) !important;
+    border-bottom: 0.5px solid var(--dsw-alias-border-l1) !important;
   }
 
   .navTitle {

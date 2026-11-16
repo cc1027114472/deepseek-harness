@@ -368,7 +368,7 @@
   color: var(--dsw-alias-label-primary);
 }
 
-.buildVersion {
+.buildRevision {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -377,38 +377,34 @@
   padding: 0 6px;
   border-radius: 9px;
   color: var(--dsw-alias-label-secondary);
-  background: var(--dsw-alias-interactive-bg-subtle);
-  border: 1px solid var(--dsw-alias-border-subtle);
+  background: var(--dsw-alias-interactive-bg-hover);
+  border: 0.5px solid var(--dsw-alias-border-l2);
   font-family: var(--ds-font-family-code);
   font-size: 10px;
   font-weight: 500;
   line-height: 16px;
   letter-spacing: 0.02em;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.2s var(--ds-ease-in-out), border-color 0.2s var(--ds-ease-in-out), color 0.2s var(--ds-ease-in-out);
   user-select: none;
 }
 
 .buildRevision:hover {
   color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-interactive-bg-hover);
-  border-color: var(--dsw-alias-border-hover);
-  transform: translateY(-0.5px);
+  background: var(--dsw-alias-interactive-bg-active);
+  border-color: var(--dsw-alias-border-l4);
 }
 
 .buildRevision.hasUpdate {
-  color: #fff;
-  background: linear-gradient(135deg, #ff4d4f 0%, #fa541c 100%);
-  border-color: rgba(255, 77, 79, 0.4);
-  box-shadow: 0 2px 6px rgba(255, 77, 79, 0.35);
+  color: var(--dsw-alias-state-error-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent);
   font-weight: 600;
-  animation: pulseBadge 2.5s infinite;
 }
 
 .buildRevision.hasUpdate:hover {
-  background: linear-gradient(135deg, #ff2a2d 0%, #fa3800 100%);
-  box-shadow: 0 3px 10px rgba(255, 77, 79, 0.5);
-  transform: translateY(-1px) scale(1.02);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 50%, transparent);
 }
 
 .updateDot {
@@ -416,19 +412,14 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background-color: #fff;
-  box-shadow: 0 0 4px #fff;
-  animation: blinkDot 1.5s infinite ease-in-out;
+  corner-shape: round;
+  background-color: var(--dsw-alias-state-error-primary);
+  animation: blinkDot 1.8s infinite ease-in-out;
 }
 
 @keyframes blinkDot {
   0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.8); }
-}
-
-@keyframes pulseBadge {
-  0%, 100% { box-shadow: 0 2px 6px rgba(255, 77, 79, 0.3); }
-  50% { box-shadow: 0 2px 10px rgba(255, 77, 79, 0.55); }
+  50% { opacity: 0.45; transform: scale(0.85); }
 }
 
 /* New Session: 38px bar, 12px radius (figma 133:7634 geometry, squared-off
@@ -629,7 +620,9 @@
   .railIn .newSession,
   .railIn .panelList,
   .railIn .footArea,
-  .railIn .regionArea {
+  .railIn .regionArea,
+  .updateDot,
+  .buildRevision {
     transition: none;
     animation: none;
   }

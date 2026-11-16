@@ -278,7 +278,7 @@
 .cardId {
   flex-shrink: 0;
   max-width: 35%;
-  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--ds-font-family-code);
   font-size: 11px;
   line-height: 21px;
   color: var(--dsw-alias-label-tertiary);

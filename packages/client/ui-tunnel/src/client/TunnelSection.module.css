@@ -27,8 +27,8 @@
 
 .card {
   background: var(--dsw-alias-bg-layer-2);
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -56,15 +56,16 @@
   width: 10px;
   height: 10px;
   border-radius: 50%;
+  corner-shape: round;
 }
 
 .badgeRunning {
   background-color: var(--dsw-alias-state-success-primary);
-  box-shadow: 0 0 8px var(--dsw-alias-state-success-primary);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--dsw-alias-state-success-primary) 55%, transparent);
 }
 
 .badgeStopped {
-  background-color: var(--dsw-alias-label-secondary);
+  background-color: var(--dsw-alias-state-idle-primary);
 }
 
 .field {
@@ -91,10 +92,10 @@
   flex: 1;
   padding: 8px 12px;
   background: var(--dsw-alias-bg-base);
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 6px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: 8px;
   color: var(--dsw-alias-label-primary);
-  font-family: monospace;
+  font-family: var(--ds-font-family-code);
   font-size: 13px;
   outline: none;
   box-sizing: border-box;
@@ -106,32 +107,32 @@
 
 .btnPrimary {
   padding: 8px 16px;
-  background: var(--dsw-alias-brand-primary);
-  color: #fff;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: opacity 0.15s ease;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
   white-space: nowrap;
 }
 
-.btnPrimary:hover {
-  opacity: 0.9;
+.btnPrimary:hover:not(:disabled) {
+  background: var(--dsw-alias-button-primary-hover);
 }
 
 .btnPrimary:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
 .btnSecondary {
   padding: 8px 12px;
-  background: var(--dsw-alias-bg-base);
+  background: transparent;
   color: var(--dsw-alias-label-primary);
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 6px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
@@ -144,8 +145,13 @@
 
 .btnDanger {
   background: var(--dsw-alias-state-error-primary);
-  color: #fff;
+  color: var(--dsw-static-neutral-00);
   border: none;
+}
+
+.btnDanger:hover:not(:disabled) {
+  background: var(--dsw-alias-state-error-primary);
+  opacity: 0.9;
 }
 
 .tip {
@@ -166,8 +172,8 @@
   gap: 8px;
   padding: 12px;
   background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 6px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
 }
 
 .lanHeader {
@@ -181,29 +187,26 @@
   font-size: 11px;
   font-weight: 600;
   padding: 2px 8px;
-  background: var(--dsw-alias-brand-primary);
-  color: #fff;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
   border-radius: 4px;
 }
 
 .qrOverlay {
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.6);
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-1);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  backdrop-filter: blur(2px);
+  backdrop-filter: var(--dsw-mask-blur);
 }
 
 .qrCard {
   background: var(--dsw-alias-bg-layer-2);
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 12px;
+  border: 0;
+  border-radius: 20px;
   padding: 24px;
   display: flex;
   flex-direction: column;
@@ -211,16 +214,16 @@
   gap: 16px;
   max-width: 340px;
   text-align: center;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--dsw-elevation-prominent);
 }
 
 .qrImage {
   width: 200px;
   height: 200px;
   border-radius: 8px;
-  background: #fff;
+  background: var(--dsw-static-neutral-00);
   padding: 8px;
-  border: 1px solid var(--dsw-alias-border-l1);
+  border: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 @media (max-width: 768px) {

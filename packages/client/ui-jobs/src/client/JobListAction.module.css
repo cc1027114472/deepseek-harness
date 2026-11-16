@@ -103,7 +103,7 @@
 .sectionToggle:focus-visible,
 .sectionClear:hover,
 .sectionClear:focus-visible {
-  background: var(--dsw-alias-fill-l1);
+  background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
 }
 
@@ -135,7 +135,7 @@
 .rowLineLive {
   padding: 4px 8px 4px 2px;
   border-radius: 10px;
-  background: var(--dsw-alias-fill-l2);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
 }
 
 .rowLineLive:hover {
@@ -243,7 +243,7 @@
 
 .row:hover,
 .row:focus-visible {
-  background: var(--dsw-alias-fill-l1);
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 /* A row with no observable output offers no interaction. */
@@ -290,7 +290,7 @@
   flex: none;
   padding: 0 5px;
   border-radius: 4px;
-  background: var(--dsw-alias-fill-l2);
+  background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
   font-size: 10px;
   line-height: 16px;
@@ -300,7 +300,7 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  font-family: var(--dsw-font-mono);
+  font-family: var(--ds-font-family-code);
   white-space: nowrap;
   text-overflow: ellipsis;
 }

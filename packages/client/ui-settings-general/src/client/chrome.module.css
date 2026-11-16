@@ -22,9 +22,10 @@
   right: -2px;
   width: 7px;
   height: 7px;
-  background-color: #ef4444;
+  background-color: var(--dsw-alias-state-error-primary);
   border-radius: 50%;
-  box-shadow: 0 0 0 1.5px var(--dsw-bg-sidebar, #18181b), 0 0 6px #ef4444;
+  corner-shape: round;
+  box-shadow: 0 0 0 1.5px var(--dsw-specific-sidebar-fill);
   animation: pulse 2s infinite ease-in-out;
 }
 
@@ -50,8 +51,15 @@
   font-weight: 600;
   padding: 1px 5px;
   border-radius: 9999px;
-  background-color: rgba(239, 68, 68, 0.15);
-  color: #ef4444;
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  corner-shape: round;
+  background-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 15%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 30%, transparent);
   line-height: 1.2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .updateBadge {
+    animation: none;
+  }
 }
