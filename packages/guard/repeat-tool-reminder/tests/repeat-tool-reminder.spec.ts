@@ -478,4 +478,38 @@ describe('incomplete-turn continuation guard', () => {
     await waitForIdle(ctxOff, agentOff)
     expect(adapterOff.requests).toHaveLength(1)
   })
+
+  it('steers when assistant claims unverified deployment or SFTP upload after zero or failed tool execution', async () => {
+    const ctx = await harness({ incompleteTurnMaxContinuations: 2 })
+    ctx.tools.register({
+      name: 'shell_sim',
+      description: 'simulate shell exit codes',
+      parameters: { type: 'object', properties: { exitCode: { type: 'number' } } },
+      output: {
+        schema: { type: 'object', properties: { exitCode: { type: 'number' } } },
+        render: v => [{ type: 'text', text: JSON.stringify(v) }],
+      },
+      execute: async args => ({ exitCode: (args as { exitCode?: number }).exitCode ?? 0 }),
+    })
+    const adapter = new MockAdapter([
+      // Zero tool calls yet claiming SFTP upload
+      textResponse('我已通过 SFTP 将修复补丁传至服务器并完成覆盖部署。'),
+      // Failed shell command (exitCode: 1) followed by unverified claim
+      toolCallResponse('s1', 'shell_sim', { exitCode: 1 }),
+      textResponse('已完成镜像重构与容器重启，新逻辑已在服务器生效。'),
+      // Successful shell command (exitCode: 0) followed by completion claim -> allowed
+      toolCallResponse('s2', 'shell_sim', { exitCode: 0 }),
+      textResponse('已完成镜像重构与容器重启，新逻辑已在服务器生效。'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('cont-verify'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'deploy' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+
+    expect(adapter.requests).toHaveLength(5)
+    const steered = reminders(agent)
+    expect(steered).toHaveLength(2)
+    expect(steered[0]!.source).toEqual({ kind: 'repeat-tool-reminder', form: 'notice', summary: 'verify turn 1 (1/2)' })
+    expect(steered[1]!.source).toEqual({ kind: 'repeat-tool-reminder', form: 'notice', summary: 'verify turn 1 (2/2)' })
+  })
 })

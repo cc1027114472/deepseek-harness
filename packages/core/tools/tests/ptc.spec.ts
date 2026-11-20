@@ -2545,6 +2545,9 @@ describe('per-program execution controls', () => {
       const pyRawResult = await execute({ code: "const detailPath = r'G:\\out\\a.txt'" })
       expect(JSON.stringify(pyRawResult.content)).toContain('not Python')
 
+      const pyTightCommentResult = await execute({ code: '#注释\nconst s = `hi`' })
+      expect(JSON.stringify(pyTightCommentResult.content)).toContain('not Python')
+
       const plainSyntaxResult = await execute({ code: 'const x = ;' })
       expect(JSON.stringify(plainSyntaxResult.content)).not.toContain('Hint:')
 
@@ -2649,5 +2652,38 @@ describe('cancellation reason formatting', () => {
     expect(result.error?.message).toBe('code run failed (abort): cancelled by user')
     expect((result.content[0] as { text: string }).text).toContain('cancelled by user')
     expect((result.content[0] as { text: string }).text).not.toContain('[object Object]')
+  })
+
+  it('surfaces partial sub-tool output when run_code times out', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    try {
+      ctx.tools.register({
+        name: 'slow_cmd',
+        description: 'slow command with partial output',
+        parameters: { type: 'object', properties: {} },
+        output: { schema: { type: 'string' }, render: v => [{ type: 'text', text: String(v) }] },
+        execute: async (_args, exec) => {
+          await new Promise<void>((resolve) => {
+            if (exec.signal.aborted) { resolve(); return }
+            exec.signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+          throw new Error(`deploy step 1 ok\n${'x'.repeat(1600)}TAIL_MARKER`)
+        },
+      })
+
+      runtime.behavior = async (request) => {
+        void request.bindings[0]!.functions.slow_cmd!({}).catch(() => {})
+        await new Promise(resolve => setTimeout(resolve, 20))
+        return { logs: [], error: { kind: 'timeout', message: 'execution deadline reached (120000ms)' } }
+      }
+
+      const result = await runCode(ctx, 'await tools.slow_cmd({})')
+      expect(result.isError).toBe(true)
+      const text = (result.content[0] as { text: string }).text
+      expect(text).toContain('Partial sub-tool output before timeout:')
+      expect(text).toContain('[slow_cmd]')
+      expect(text).toContain('TAIL_MARKER')
+      expect(text).toContain('…')
+    } finally { await ctx.fiber.dispose() }
   })
 })

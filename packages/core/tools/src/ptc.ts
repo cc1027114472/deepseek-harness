@@ -163,11 +163,11 @@ function failureGuidance(
     return `${escalation}\nHint: Returned values cannot contain \`undefined\` properties (use \`?? null\` or omit keys), \`Date\` objects (use \`.toISOString()\`), \`Map\`/\`Set\`, functions, or \`NaN\`/\`Infinity\` (normalize via \`JSON.parse(JSON.stringify(value))\`).`
   }
   if (error.kind === 'timeout' || (error.kind === 'exception' && /tool call timed out|ETIMEDOUT/i.test(error.message))) {
-    return `${escalation}\nHint: For long commands or builds, pass a larger \`timeoutMs\` or use \`tools.pwsh({ command, description, run_in_background: true })\` + \`tools.job_output\`; for \`glob\`/\`grep\` on large repositories, narrow \`path\` to a subdirectory.`
+    return `${escalation}\nHint: For long commands or builds, pass a larger outer \`timeoutMs\` on \`run_code\` (it caps nested \`tools.pwsh\` / \`tools.bash\` calls too) or use \`tools.pwsh({ command, description, run_in_background: true })\` + \`tools.job_output\`; for \`glob\`/\`grep\` on large repositories, narrow \`path\` to a subdirectory.`
   }
   if (error.kind !== 'exception') return escalation
   if (/Expected a semicolon|Expected ';', '\}' or <eof>|Expected ',', got|Unterminated|Unexpected token/i.test(error.message)) {
-    if (!code.includes('`') && runtime.language === 'typescript' && /^\s*#\s|"""|'''|(?:^|[=(,:[{\s])[rfRF]['"]/m.test(code)) {
+    if (runtime.language === 'typescript' && /^\s*#(?!!)|"""|'''|(?:^|[=(,:[{\s])[rfRF]['"]/m.test(code)) {
       return `${escalation}\nHint: \`run_code\` expects an async TypeScript/JavaScript function body, not Python — do not use Python comments (\`#\`), triple quotes (\`"""\`), or \`r'...'\` raw strings. Write Python scripts via \`tools.write({ file_path, content })\` and run them with \`tools.pwsh\` / \`tools.bash\`.`
     }
     if (code.includes('`') || /Expected ',', got|Unterminated/i.test(error.message)) {
@@ -187,6 +187,22 @@ function failureGuidance(
     return `${escalation}\nHint: A nested \`tools.*\` call hit Windows sandbox ACL startup failure; repeating the standing sandbox mode will fail again. Escalating \`run_code\` alone does not widen nested tools — pass \`sandbox_permissions: "danger-full-access"\` AND a non-empty \`justification\` directly on that inner \`tools.pwsh\` / \`tools.bash\` call.`
   }
   return escalation
+}
+
+const PARTIAL_OUTPUT_MAX_CHARS = 1500
+const TRIVIAL_ABORT_TEXT = /^(?:Error:\s*)?(?:tool call aborted|aborted|cancelled|The operation was aborted\.?)$/i
+
+function extractAbortedSubOutput(name: string, result: ToolExecutionResult): string | undefined {
+  const text = result.content
+    .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
+    .map(block => block.text)
+    .join('\n')
+    .trim()
+  if (text.length === 0 || TRIVIAL_ABORT_TEXT.test(text)) return undefined
+  const tail = text.length > PARTIAL_OUTPUT_MAX_CHARS
+    ? `…${text.slice(-PARTIAL_OUTPUT_MAX_CHARS)}`
+    : text
+  return `[${name}]\n${tail}`
 }
 
 function formatDeclaredArgsHint(schema: ToolSchema): string {
@@ -601,6 +617,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       // changes across awaits, and a direct `.aborted` re-check after one
       // would be narrowed away by control flow analysis.
       const runOver = (): boolean => runController.signal.aborted
+      const abortedSubOutputs: string[] = []
 
       const binding = (schema: ToolSchema): PtcBindingFunction => async (rawArgs: unknown): Promise<JsonValue> => {
         const { name } = schema
@@ -628,6 +645,10 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             | { kind: 'post-result' | 'final-result'; exec: ToolRunContext; result: ToolExecutionResult }
             | undefined
           const settle = (result: ToolExecutionResult): void => {
+            if (runOver()) {
+              const snippet = extractAbortedSubOutput(name, result)
+              if (snippet !== undefined) abortedSubOutputs.push(snippet)
+            }
             // The program gets its value NOW: the log-content listener (for
             // example, a spill backend) must never delay the binding or occupy
             // a dispatch slot. The event append is tracked side work; the run's
@@ -788,9 +809,12 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
 
         if (result.error) {
           const logsText = result.logs.length > 0 ? `\nCaptured output:\n${result.logs.join('\n')}` : ''
+          const partialText = result.error.kind === 'timeout' && abortedSubOutputs.length > 0
+            ? `\nPartial sub-tool output before timeout:\n${abortedSubOutputs.join('\n')}`
+            : ''
           const sandboxText = result.sandbox === undefined ? ''
             : `\nFile sandbox: ${result.sandbox.mode}${result.sandbox.enforcement === undefined ? '' : `; enforcement: ${result.sandbox.enforcement}`}${result.sandbox.denied ? '; operation denied' : ''}.`
-          throw new CodeRunFailedError(`code run failed (${result.error.kind}): ${result.error.message}${logsText}${sandboxText}${failureGuidance(result.error, result.sandbox, runtime, args.code)}`)
+          throw new CodeRunFailedError(`code run failed (${result.error.kind}): ${result.error.message}${logsText}${partialText}${sandboxText}${failureGuidance(result.error, result.sandbox, runtime, args.code)}`)
         }
         return {
           logs: result.logs,

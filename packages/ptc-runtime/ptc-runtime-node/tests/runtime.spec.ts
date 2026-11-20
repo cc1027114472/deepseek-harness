@@ -328,3 +328,14 @@ it('preserves empty console entries and bounds native output overflow', async ()
   const bytes = Buffer.byteLength(JSON.stringify(overflow.logs)) + Buffer.byteLength(JSON.stringify(overflow.error?.message))
   expect(bytes).toBeLessThanOrEqual(100)
 })
+
+it('reports the offending line and snippet when Python syntax fails TypeScript parsing', async () => {
+  const { run } = await setup()
+  const pyComment = await run({ program: 'const a = 1\n# python comment\nreturn a', bindings: [] })
+  expect(pyComment.error?.kind).toBe('exception')
+  expect(pyComment.error?.message).toContain('(line 2: "# python comment")')
+
+  const normalSyntax = await run({ program: 'const a = (;', bindings: [] })
+  expect(normalSyntax.error?.kind).toBe('exception')
+  expect(normalSyntax.error?.message).not.toContain('(line ')
+})

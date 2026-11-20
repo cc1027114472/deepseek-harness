@@ -85,6 +85,24 @@ const CONTINUE_DEFERRED_ACTION_PROMPT =
   + 'would end the turn prematurely. Execute that next action immediately with '
   + 'the appropriate tool call in this step instead of replying with prose only.'
 
+const VERIFY_EXECUTION_PROMPT =
+  'Verification check: your reply claims that code changes, uploads, or service '
+  + 'restarts were completed, but this turn has no matching successful tool '
+  + 'execution (or the last command exited non-zero). Never claim unexecuted '
+  + 'actions (such as SFTP uploads or container restarts). Inspect the actual '
+  + 'tool outputs, verify the real state, or report the failure accurately.'
+
+const UNVERIFIED_ACTION_CLAIM_PATTERN = new RegExp([
+  '已通过\\s*SFTP',
+  '已(?:完成|执行).{0,20}(?:部署|重构|重启|推送|上传|覆盖)',
+  '已将.{0,30}(?:注入|上传|推送|传至|覆盖部署)',
+  '镜像重构与容器重启|已在服务器生效|核心代码补丁的推送',
+  'uploaded\\s+via\\s+sftp|deployed\\s+to\\s+(?:the\\s+)?server|restarted\\s+(?:the\\s+)?(?:remote\\s+)?container',
+].join('|'), 'i')
+
+const NON_ZERO_EXIT_PATTERN = /"exitCode"\s*:\s*(?!0\b)-?\d+/
+const ZERO_EXIT_PATTERN = /"exitCode"\s*:\s*0\b/
+
 const USER_QUESTION_OR_STOP_PATTERN = new RegExp([
   '[?？]$',
   '请确认|请告知|请提供|是否同意|是否希望|需要我.*吗|如你需要|随时告诉我',
@@ -233,6 +251,7 @@ export function apply(ctx: Context, config: Config): void {
 
   const chains = new WeakMap<Agent, Chain>()
   const continuations = new WeakMap<Agent, { turn: number; count: number }>()
+  const turnActions = new WeakMap<Agent, { hasSuccess: boolean; lastShellFailed: boolean }>()
 
   /** Whether a tool participates in the chain (untracked calls are transparent: they neither count nor reset). */
   function tracked(toolName: string): boolean {
@@ -272,7 +291,23 @@ export function apply(ctx: Context, config: Config): void {
   // the downstream outcome), DELEGATE so a later listener can still block or
   // replace, then fold the reminder onto whatever came back — additionalContexts
   // rides both decision variants, so a blocked call still gets the nudge.
-  ctx.on('tools/post-execute', async (exec, _result, next): Promise<PostToolDecision> => {
+  ctx.on('tools/post-execute', async (exec, result, next): Promise<PostToolDecision> => {
+    if (exec.agent && !result.isError) {
+      const text = result.content
+        .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
+        .map(block => block.text)
+        .join('\n')
+      const state = turnActions.get(exec.agent) ?? { hasSuccess: false, lastShellFailed: false }
+      if (NON_ZERO_EXIT_PATTERN.test(text)) {
+        state.lastShellFailed = true
+      } else if (ZERO_EXIT_PATTERN.test(text)) {
+        state.hasSuccess = true
+        state.lastShellFailed = false
+      } else {
+        state.hasSuccess = true
+      }
+      turnActions.set(exec.agent, state)
+    }
     const reminder = observe(exec)
     const downstream = await next()
     if (!reminder) return downstream
@@ -289,21 +324,38 @@ export function apply(ctx: Context, config: Config): void {
   // loop. Pure reset hook: always delegates (attaching nothing, vetoing
   // nothing).
   ctx.on('agent/pre-step', ({ agent, messages }, next): Promise<PreStepDecision> => {
-    if (messages.some(message => message.source.kind === 'user')) chains.delete(agent)
+    if (messages.some(message => message.source.kind === 'user')) {
+      chains.delete(agent)
+      turnActions.delete(agent)
+    }
     return next()
   })
 
   if (incompleteTurnMaxContinuations > 0) {
     ctx.on('agent/turn-stopping', ({ agent, turn }): void => {
       const reply = lastAssistantText(agent, turn)
-      if (!looksLikeDeferredAction(reply)) return
+      const deferred = looksLikeDeferredAction(reply)
+      const actionState = turnActions.get(agent)
+      const verified = actionState !== undefined && actionState.hasSuccess && !actionState.lastShellFailed
+      const unverified = !deferred && UNVERIFIED_ACTION_CLAIM_PATTERN.test(reply) && !verified
+      if (!deferred && !unverified) {
+        turnActions.delete(agent)
+        return
+      }
       const prev = continuations.get(agent)
       const count = prev?.turn === turn ? prev.count + 1 : 1
-      if (count > incompleteTurnMaxContinuations) return
+      if (count > incompleteTurnMaxContinuations) {
+        turnActions.delete(agent)
+        return
+      }
       continuations.set(agent, { turn, count })
       agent.steer(createUserMessage({
-        content: [{ type: 'text', text: CONTINUE_DEFERRED_ACTION_PROMPT }],
-        source: { ...REMINDER_SOURCE, form: 'notice', summary: `continue turn ${turn} (${count}/${incompleteTurnMaxContinuations})` },
+        content: [{ type: 'text', text: deferred ? CONTINUE_DEFERRED_ACTION_PROMPT : VERIFY_EXECUTION_PROMPT }],
+        source: {
+          ...REMINDER_SOURCE,
+          form: 'notice',
+          summary: `${deferred ? 'continue' : 'verify'} turn ${turn} (${count}/${incompleteTurnMaxContinuations})`,
+        },
       }))
     })
   }

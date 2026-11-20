@@ -44,6 +44,20 @@ type ResolvedConfig = Required<Omit<Config, 'bootstrapPath'>> & Pick<Config, 'bo
 interface LiveRun { controller: AbortController; finished: Promise<void> }
 const STRIP_PREFIX = 'async function __dsh_program__() {\n'
 const STRIP_SUFFIX = '\n}'
+const PYTHON_SYNTAX_LINE = /^\s*#(?!!)|"""|'''|(?:^|[=(,:[{\s])[rfRF]['"]/
+
+function formatParseError(error: unknown, program: string): string {
+  const base = messageOf(error)
+  const lines = program.split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (line !== undefined && PYTHON_SYNTAX_LINE.test(line)) {
+      const snippet = line.trim().slice(0, 120)
+      return `${base} (line ${index + 1}: ${JSON.stringify(snippet)})`
+    }
+  }
+  return base
+}
 
 function record(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
 
@@ -347,7 +361,9 @@ export class NodePtcRuntime extends PtcRuntime {
         setImmediate(() => { processFinished(outcome) })
       }, (error: unknown) => { finish({ kind: confined !== undefined && isRunnerSpawnFailure(error, confined.argv[0], spec.cwd) ? 'sandbox-unavailable' : 'worker-exit', message: messageOf(error) }) })
     } catch (error: unknown) {
-      finish({ kind: error instanceof SandboxUnavailableError ? 'sandbox-unavailable' : parsing ? 'exception' : 'worker-exit', message: messageOf(error) })
+      const kind = error instanceof SandboxUnavailableError ? 'sandbox-unavailable' : parsing ? 'exception' : 'worker-exit'
+      const message = kind === 'exception' ? formatParseError(error, spec.program) : messageOf(error)
+      finish({ kind, message })
     }
     return await result.promise
   }
