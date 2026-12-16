@@ -74,8 +74,16 @@ if (Test-Path $RootPkgFile) {
 
 Push-Location $RootDir
 Write-Host "  -> 正在编译 @deepseek-ai/dsh-client-connection..." -ForegroundColor Gray
-npx tsc -b packages/client/connection/tsconfig.json
-npx tsdown --config packages/client/connection/tsdown.config.ts
+& node_modules\.bin\tsc.cmd -b packages/client/connection/tsconfig.json
+if ($LASTEXITCODE -ne 0) {
+    Pop-Location
+    throw "tsc -b @deepseek-ai/dsh-client-connection 失败 (exit $LASTEXITCODE)"
+}
+& node_modules\.bin\tsdown.cmd --config packages/client/connection/tsdown.config.ts
+if ($LASTEXITCODE -ne 0) {
+    Pop-Location
+    throw "tsdown @deepseek-ai/dsh-client-connection 失败 (exit $LASTEXITCODE)"
+}
 Pop-Location
 Write-Host "  -> @deepseek-ai/dsh-client-connection 编译完成" -ForegroundColor Green
 
@@ -84,6 +92,9 @@ if (-not $SkipBuild) {
     Write-Host "`n[2/7] 正在执行构建与安装包生成 (build-setup-exe.ps1)..." -ForegroundColor Yellow
     $psExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { "pwsh.exe" } else { "powershell.exe" }
     & $psExe -ExecutionPolicy Bypass -File (Join-Path $ScriptDir "build-setup-exe.ps1")
+    if ($LASTEXITCODE -ne 0) {
+        throw "构建安装包失败 (exit $LASTEXITCODE)。已中止发布，避免把上一次的旧安装包当成新版本上传。"
+    }
 } else {
     Write-Host "`n[2/7] 已跳过构建 (-SkipBuild)" -ForegroundColor DarkGray
 }

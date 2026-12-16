@@ -1,4 +1,4 @@
-﻿# Build Mowan-Agent-Setup.exe installer
+# Build Mowan-Agent-Setup.exe installer
 $ErrorActionPreference = "Stop"
 
 Write-Host "======================================================" -ForegroundColor Cyan
@@ -43,11 +43,11 @@ Write-Host "`n[4/5] Rebuilding ptc-runtime-node & generating hoisted flat bundle
 $ptcPkgDir = "$root\packages\ptc-runtime\ptc-runtime-node"
 $ptcLibDir = "$ptcPkgDir\lib"
 if (Test-Path $ptcLibDir) { Remove-Item -Recurse -Force $ptcLibDir }
-npx tsc -b "$ptcPkgDir\tsconfig.json"
+& "$root\node_modules\.bin\tsc.cmd" -b "$ptcPkgDir\tsconfig.json"
 if ($LASTEXITCODE -ne 0) {
     throw "tsc -b ptc-runtime-node failed with exit code $LASTEXITCODE"
 }
-npx tsdown --config "$ptcPkgDir\tsdown.config.ts"
+& "$root\node_modules\.bin\tsdown.cmd" --config "$ptcPkgDir\tsdown.config.ts"
 if ($LASTEXITCODE -ne 0) {
     throw "tsdown ptc-runtime-node failed with exit code $LASTEXITCODE"
 }
@@ -56,7 +56,13 @@ if (-not (Test-Path $ptcProcessJs) -or (Test-Path "$ptcLibDir\process-entry.js")
     throw "PTC worker entrypoint $ptcProcessJs is missing or polluted by raw tsc output"
 }
 node "$root\scripts\bundle-flat.mjs"
+if ($LASTEXITCODE -ne 0) {
+    throw "bundle-flat.mjs failed with exit code $LASTEXITCODE"
+}
 node "$root\scripts\obfuscate-flat-bundle.mjs"
+if ($LASTEXITCODE -ne 0) {
+    throw "obfuscate-flat-bundle.mjs failed with exit code $LASTEXITCODE"
+}
 
 $distDir = "$root\dist"
 $flatDir = "$distDir\flat-bundle"
