@@ -6,6 +6,7 @@ export interface UpdateInfo {
   latestVersion?: string
   releaseDate?: string
   downloadUrl?: string
+  backupDownloadUrl?: string
   changelog?: string[] | string
   mandatory?: boolean
   fileSize?: number
@@ -101,12 +102,12 @@ export async function pollDownloadStatus(): Promise<DownloadProgress> {
   return globalProgress
 }
 
-export async function triggerDownload(downloadUrl?: string, sha256?: string): Promise<boolean> {
+export async function triggerDownload(downloadUrl?: string, sha256?: string, backupDownloadUrl?: string): Promise<boolean> {
   try {
     const res = await fetch('/api/system/update/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ downloadUrl, sha256 }),
+      body: JSON.stringify({ downloadUrl, sha256, backupDownloadUrl }),
     })
     if (res.ok) {
       globalProgress = { ...globalProgress, status: 'downloading', pct: 0 }
@@ -168,8 +169,8 @@ export function useUpdateManager() {
     return fetchUpdateCheck(force)
   }, [])
 
-  const download = useCallback((url?: string, sha256?: string) => {
-    return triggerDownload(url, sha256)
+  const download = useCallback((url?: string, sha256?: string, backupUrl?: string) => {
+    return triggerDownload(url, sha256, backupUrl)
   }, [])
 
   const apply = useCallback(() => {

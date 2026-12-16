@@ -43,6 +43,11 @@ $DistDir = Join-Path $RootDir "dist"
 
 $CleanVersion = $Version.TrimStart('v').Trim()
 $Tag = "v$CleanVersion"
+# GitHub Release carries the installer the updater downloads first: the mirror it
+# falls back to depends on a host that can be unreachable. The browser-download
+# button in the app reads the same field.
+$GitHubDownloadUrl = "https://github.com/$Repo/releases/download/$Tag/Mowan-Agent-Setup-$CleanVersion.exe"
+$MirrorDownloadUrl = "https://ukapi.cc/downloads/Mowan-Agent-Setup-$CleanVersion.exe"
 
 Write-Host "=====================================================" -ForegroundColor Cyan
 Write-Host "  魔丸 (Mowan Agent) 正在启动 $Tag 自动化发布流程..." -ForegroundColor Cyan
@@ -128,8 +133,8 @@ if (Test-Path $Sub2apiDir) {
         releaseDate          = (Get-Date -Format "yyyy-MM-dd")
         minSupportedVersion  = "1.0.0"
         mandatory            = [bool]$Mandatory
-        downloadUrl          = "https://ukapi.cc/downloads/Mowan-Agent-Setup-$CleanVersion.exe"
-        backupDownloadUrl    = "https://github.com/$Repo/releases/download/$Tag/Mowan-Agent-Setup-$CleanVersion.exe"
+        downloadUrl          = $GitHubDownloadUrl
+        backupDownloadUrl    = $MirrorDownloadUrl
         sha256               = $Sha256
         fileSize             = $FileSize
         changelog            = $ChangelogItems
@@ -161,7 +166,7 @@ if ($LASTEXITCODE -eq 0) {
     gh release create $Tag $VersionedExe $LatestExe --repo $Repo --title "魔丸 (Mowan Agent) $Tag" --notes $ReleaseNotes
 }
 
-$DownloadUrl = "https://github.com/$Repo/releases/download/$Tag/Mowan-Agent-Setup-$CleanVersion.exe"
+$DownloadUrl = $GitHubDownloadUrl
 
 # Step 6: 推送 releases/latest.json 到 GitHub
 Write-Host "`n[6/7] 正在更新云端版本清单 releases/latest.json..." -ForegroundColor Yellow
@@ -174,8 +179,8 @@ $ManifestObj = [ordered]@{
     releaseDate          = (Get-Date -Format "yyyy-MM-dd")
     minSupportedVersion  = "1.0.0"
     mandatory            = [bool]$Mandatory
-    downloadUrl          = "https://ukapi.cc/downloads/Mowan-Agent-Setup-$CleanVersion.exe"
-    backupDownloadUrl    = $DownloadUrl
+    downloadUrl          = $DownloadUrl
+    backupDownloadUrl    = $MirrorDownloadUrl
     sha256               = $Sha256
     fileSize             = $FileSize
     changelog            = $ChangelogItems
@@ -197,6 +202,9 @@ if (-not $SkipServer) {
     if (Test-Path $uploadScript) {
         Write-Host "`n[7/7] 正在通过 SFTP 自动部署安装包与清单至 ukapi.cc 生产服务器..." -ForegroundColor Yellow
         python $uploadScript $CleanVersion
+        if ($LASTEXITCODE -ne 0) {
+            throw "服务器直传失败 (exit $LASTEXITCODE)。GitHub Release 与云端 latest.json 已发布，恢复 SSH 后可单独重试: python scripts/upload-to-server.py $CleanVersion"
+        }
     }
 } else {
     Write-Host "`n[7/7] 已跳过服务器直传 (-SkipServer)" -ForegroundColor DarkGray

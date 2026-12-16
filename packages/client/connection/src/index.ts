@@ -207,7 +207,8 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
         if (req.method === 'GET' && pathname === '/api/system/update/check') {
           const force = url.searchParams.get('force') === 'true'
           const overrideUrl = url.searchParams.get('url') ?? undefined
-          const result = force ? await checkForUpdate(overrideUrl) : (getCachedUpdate().hasUpdate ? getCachedUpdate() : await checkForUpdate(overrideUrl))
+          const cached = getCachedUpdate()
+          const result = force ? await checkForUpdate(overrideUrl) : (cached.hasUpdate ? cached : await checkForUpdate(overrideUrl))
           res.writeHead(200)
           res.end(JSON.stringify(result))
           return
@@ -224,17 +225,23 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
 
         if (req.method === 'POST' && pathname === '/api/system/update/download') {
           let body = ''
-          req.on('data', chunk => { body += chunk })
+          req.on('data', (chunk) => { body += chunk })
           req.on('end', () => {
             try {
-              const payload = body ? JSON.parse(body) : {}
-              const downloadUrl = payload.downloadUrl || getCachedUpdate().downloadUrl
+              const payload = (body ? JSON.parse(body) : {}) as {
+                downloadUrl?: string
+                backupDownloadUrl?: string
+                sha256?: string
+              }
+              const cached = getCachedUpdate()
+              const downloadUrl = payload.downloadUrl || cached.downloadUrl
+              const backupDownloadUrl = payload.backupDownloadUrl || cached.backupDownloadUrl
               if (!downloadUrl) {
                 res.writeHead(400)
                 res.end(JSON.stringify({ error: 'Missing downloadUrl' }))
                 return
               }
-              startDownload(downloadUrl, payload.sha256)
+              startDownload(downloadUrl, payload.sha256, backupDownloadUrl)
               res.writeHead(200)
               res.end(JSON.stringify({ success: true, progress: getDownloadStatus() }))
             } catch (err) {

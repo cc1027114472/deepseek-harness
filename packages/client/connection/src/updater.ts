@@ -14,6 +14,8 @@ export interface UpdateManifest {
   minSupportedVersion?: string | undefined
   mandatory?: boolean | undefined
   downloadUrl: string
+  /** Mirror of the same installer, tried when {@link downloadUrl} fails. */
+  backupDownloadUrl?: string | undefined
   sha256?: string | undefined
   fileSize?: number | undefined
   patchUrl?: string | undefined
@@ -26,6 +28,7 @@ export interface CheckUpdateResult {
   latestVersion?: string | undefined
   releaseDate?: string | undefined
   downloadUrl?: string | undefined
+  backupDownloadUrl?: string | undefined
   changelog?: string[] | string | undefined
   mandatory?: boolean | undefined
   fileSize?: number | undefined
@@ -131,6 +134,7 @@ function fetchSingleUrl(updateUrl: string): Promise<CheckUpdateResult> {
               latestVersion: manifest.version,
               releaseDate: manifest.releaseDate,
               downloadUrl: manifest.downloadUrl,
+              backupDownloadUrl: manifest.backupDownloadUrl,
               changelog: manifest.changelog,
               mandatory: Boolean(manifest.mandatory),
               fileSize: manifest.fileSize,
@@ -199,7 +203,14 @@ export async function checkForUpdate(overrideUrl?: string): Promise<CheckUpdateR
   return lastResult
 }
 
-export function startDownload(downloadUrl: string, expectedSha256?: string): void {
+/**
+ * Download the installer, falling back to the manifest's mirror address.
+ * A dead primary address leaves progress in `error` only after every candidate fails.
+ * @param downloadUrl - Primary installer address.
+ * @param expectedSha256 - Digest the installer must match, defaulting to the cached check result's.
+ * @param backupDownloadUrl - Mirror of the same installer, tried when the primary fails.
+ */
+export function startDownload(downloadUrl: string, expectedSha256?: string, backupDownloadUrl?: string): void {
   if (currentProgress.status === 'downloading') {
     return
   }
@@ -207,6 +218,9 @@ export function startDownload(downloadUrl: string, expectedSha256?: string): voi
   const resolvedSha256 = expectedSha256 ?? cachedCheckResult?.sha256
   const versionTag = cachedCheckResult?.latestVersion?.replace(/[^a-zA-Z0-9._-]/g, '_')
   const fileName = versionTag ? `Mowan-Agent-Setup-${versionTag}.exe` : 'Mowan-Agent-Setup.exe'
+  const candidates = backupDownloadUrl && backupDownloadUrl !== downloadUrl
+    ? [downloadUrl, backupDownloadUrl]
+    : [downloadUrl]
 
   const tmpDir = path.join(os.tmpdir(), 'mowan-update')
   if (!existsSync(tmpDir)) {
@@ -227,15 +241,38 @@ export function startDownload(downloadUrl: string, expectedSha256?: string): voi
     filePath: destPath,
   }
 
-  function executeDownload(targetUrl: string, redirectCount = 0) {
-    if (redirectCount > 5) {
+  let attempt = 0
+  const failures: string[] = []
+
+  function fail(error: string, from: number): void {
+    if (from !== attempt) {
+      return
+    }
+    failures.push(error)
+    if (attempt + 1 >= candidates.length) {
       currentProgress = {
         status: 'error',
         pct: 0,
         downloadedBytes: 0,
         totalBytes: 0,
-        error: 'Too many redirects during download',
+        error: [...new Set(failures)].join(' / '),
       }
+      return
+    }
+    attempt += 1
+    currentProgress = {
+      status: 'downloading',
+      pct: 0,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      filePath: destPath,
+    }
+    executeDownload(candidates[attempt] as string, 0, attempt)
+  }
+
+  function executeDownload(targetUrl: string, redirectCount: number, id: number): void {
+    if (redirectCount > 5) {
+      fail('Too many redirects during download', id)
       return
     }
 
@@ -246,29 +283,28 @@ export function startDownload(downloadUrl: string, expectedSha256?: string): voi
       },
     }, (res) => {
       if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        executeDownload(res.headers.location, redirectCount + 1)
+        executeDownload(res.headers.location, redirectCount + 1, id)
         return
       }
 
       if (res.statusCode !== 200) {
-        currentProgress = {
-          status: 'error',
-          pct: 0,
-          downloadedBytes: 0,
-          totalBytes: 0,
-          error: `Download failed with HTTP ${res.statusCode}`,
-        }
+        fail(`Download failed with HTTP ${res.statusCode}`, id)
         return
       }
 
       const totalBytes = parseInt(res.headers['content-length'] ?? '0', 10) || 0
-      currentProgress.totalBytes = totalBytes
+      if (id === attempt) {
+        currentProgress.totalBytes = totalBytes
+      }
 
       const fileStream = createWriteStream(destPath)
       const hash = createHash('sha256')
       let downloaded = 0
 
       res.on('data', (chunk: Buffer) => {
+        if (id !== attempt) {
+          return
+        }
         downloaded += chunk.length
         hash.update(chunk)
         fileStream.write(chunk)
@@ -280,16 +316,13 @@ export function startDownload(downloadUrl: string, expectedSha256?: string): voi
 
       res.on('end', () => {
         fileStream.end(() => {
+          if (id !== attempt) {
+            return
+          }
           const computedSha = hash.digest('hex').toLowerCase()
           if (resolvedSha256 && resolvedSha256.toLowerCase() !== computedSha) {
-            currentProgress = {
-              status: 'error',
-              pct: 0,
-              downloadedBytes: downloaded,
-              totalBytes,
-              error: `SHA-256 verification failed! Expected ${resolvedSha256}, got ${computedSha}`,
-            }
             try { unlinkSync(destPath) } catch { /* ignore */ }
+            fail(`SHA-256 verification failed! Expected ${resolvedSha256}, got ${computedSha}`, id)
             return
           }
 
@@ -305,28 +338,16 @@ export function startDownload(downloadUrl: string, expectedSha256?: string): voi
 
       res.on('error', (err) => {
         fileStream.close()
-        currentProgress = {
-          status: 'error',
-          pct: 0,
-          downloadedBytes: downloaded,
-          totalBytes,
-          error: err.message,
-        }
+        fail(err.message, id)
       })
     })
 
     req.on('error', (err) => {
-      currentProgress = {
-        status: 'error',
-        pct: 0,
-        downloadedBytes: 0,
-        totalBytes: 0,
-        error: err.message,
-      }
+      fail(err.message, id)
     })
   }
 
-  executeDownload(downloadUrl)
+  executeDownload(candidates[0] as string, 0, 0)
 }
 
 function launchInstallerAndExit(filePath: string): void {

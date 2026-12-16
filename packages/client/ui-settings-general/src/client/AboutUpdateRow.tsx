@@ -117,7 +117,7 @@ export function AboutUpdateRow(_props: AboutUpdateRowProps) {
               <button
                 type="button"
                 className={css.btnPrimary}
-                onClick={() => void download(updateInfo.downloadUrl)}
+                onClick={() => void download(updateInfo.downloadUrl, undefined, updateInfo.backupDownloadUrl)}
               >
                 立即下载并更新
               </button>
@@ -168,7 +168,7 @@ export function AboutUpdateRow(_props: AboutUpdateRowProps) {
             type="button"
             className={css.btnSecondary}
             style={{ marginLeft: 8 }}
-            onClick={() => void download(updateInfo.downloadUrl)}
+            onClick={() => void download(updateInfo.downloadUrl, undefined, updateInfo.backupDownloadUrl)}
           >
             重试
           </button>
