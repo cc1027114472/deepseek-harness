@@ -335,7 +335,7 @@ class SendMessageOutput(TypedDict):
     messageId: str
 
 class SkillArgs(TypedDict):
-    # The exact skill name from the available skills list.
+    # The exact skill name from the available skills catalog or explicitly named by the user.
     name: str
     # Additional keys beyond those declared are allowed.
 
@@ -542,7 +542,7 @@ class Tools(Protocol):
     async def send_message(self, args: SendMessageArgs) -> SendMessageOutput:
         """Send a message to a direct continuable child by its agent id. If you are a resident continuable child, you may also target your direct parent. If the target is still working, the message steers its nearest step; if it is inactive, the message starts or resumes a turn. This call returns no answer from the agent — only confirmation that the message was delivered. A failure means the message was NOT delivered."""
     async def skill(self, args: SkillArgs) -> SkillOutput:
-        """Load the full instructions for an available skill. Call this with the exact skill name from the session skill catalog before acting on a task that names or clearly matches that skill."""
+        """Load the full instructions for an available skill. Call this with the exact skill name from the session skill catalog, or with a skill name explicitly mentioned or requested by the user, before acting on that task."""
     async def subagent(self, args: SubagentArgs) -> SubagentOutput1 | SubagentOutput2 | SubagentOutput3:
         """Delegate a self-contained task to a subagent (a separate agent that works in its own context) to offload focused, independent work — research, a scoped implementation, an analysis — so it does not consume this conversation's context. The subagent returns its result, not its intermediate steps. Give it a complete, standalone prompt: it does not see this conversation. This tool runs in the background by default, immediately returns a durable subagent id, and keeps the child conversation available for later turns. When that run settles, the runtime sends the parent a notice containing its outcome and any final assistant message; `send_message` steers the child's nearest step while it is running and starts or resumes a turn while it is inactive. Set `run_in_background: false` only when your next action depends on receiving the result."""
     async def subagent_fork(self, args: SubagentForkArgs) -> SubagentForkOutput1 | SubagentForkOutput2 | SubagentForkOutput3:

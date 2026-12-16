@@ -36,6 +36,7 @@ import type {} from '@deepseek-ai/dsh-token-meter'
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 const { boot } = createRequire(import.meta.url)(join(REPO_ROOT, 'packages/boot/app-boot/lib/index.js')) as typeof import('@deepseek-ai/dsh-app-boot')
+const { agentEvents } = createRequire(import.meta.url)(join(REPO_ROOT, 'packages/core/agent/lib/index.js')) as typeof import('@deepseek-ai/dsh-agent')
 /** The shipped Web surface: the dsh-base and dsh-web-app bundle patches over an empty profile. */
 const BASE_PATCH = join(REPO_ROOT, 'packages/bundle/base/cordis.patch.yml')
 const WEB_BUNDLE = join(REPO_ROOT, 'packages/bundle/web-app')
@@ -372,9 +373,11 @@ describe('the shipped Web composition', () => {
       expect(ctx.commands.find(handle.agent, 'goal')).toBeDefined()
 
       // The preset's own authoring skill registers into ITS layer of the host
-      // registry: the cordis agent's view carries it, the global view does not.
-      const scoped = (await ctx.skills.list({ scope: handle.agent })).map(skill => skill.name)
+      // registry as a bundled skill: the cordis agent's view carries it, the global view does not.
+      const scopedList = await ctx.skills.list({ scope: handle.agent })
+      const scoped = scopedList.map(skill => skill.name)
       expect(scoped).toContain('editing-cordis-compositions')
+      expect(scopedList.find(skill => skill.name === 'editing-cordis-compositions')?.source).toBe('bundled')
       expect((await ctx.skills.list()).map(skill => skill.name)).not.toContain('editing-cordis-compositions')
 
       // The persona is `standard`'s, pinned verbatim so the two declarations
@@ -494,6 +497,71 @@ describe('the shipped Web composition', () => {
       expect(JSON.stringify(loaded.content)).toContain('powered by dsh')
     } finally {
       await handle.dispose()
+    }
+  })
+
+  it('advertises bundled and cordis creator skills in the initial catalog while keeping project skills loadable on demand', async () => {
+    const proj = await mkdtemp(join(tmpdir(), 'dsh-preset-catalog-filter-'))
+    await mkdir(join(proj, '.dsh', 'skills', 'project-only-catalog'), { recursive: true })
+    await writeFile(join(proj, '.dsh', 'skills', 'project-only-catalog', 'SKILL.md'), [
+      '---',
+      'name: project-only-catalog',
+      'description: Project skill excluded from initial catalog.',
+      '---',
+      '',
+      'Project only catalog body.',
+      '',
+    ].join('\n'))
+
+    const standard = await ctx.agents.create({
+      sessionId: SessionId(`preset-catalog-standard-${randomUUID()}`),
+      meta: { cwd: proj },
+      setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'standard').then(() => undefined),
+    })
+    const cordis = await ctx.agents.create({
+      sessionId: SessionId(`preset-catalog-cordis-${randomUUID()}`),
+      meta: { cwd: proj },
+      setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'cordis').then(() => undefined),
+    })
+    try {
+      const catalogNames = async (agent: Agent): Promise<string[]> => {
+        const decision = await agentEvents(ctx, agent).waterfall(
+          'agent/pre-step',
+          { messages: [], turn: 1, step: 1, signal: new AbortController().signal },
+          () => Promise.resolve({ kind: 'enter' as const, messages: [] }),
+        )
+        if (decision.kind !== 'enter') throw new Error('expected enter decision')
+        const catalog = decision.messages.find(message => message.source.kind === 'skill-catalog')
+        if (catalog === undefined || catalog.source.kind !== 'skill-catalog') return []
+        return catalog.source.entries.map(entry => entry.name)
+      }
+
+      const standardCatalog = await catalogNames(standard.agent)
+      expect(standardCatalog).toEqual(['dsh-badge'])
+      expect(standardCatalog).not.toContain('project-only-catalog')
+
+      const cordisCatalog = await catalogNames(cordis.agent)
+      expect(cordisCatalog).toEqual([
+        'cordis-composition-reference',
+        'cordis-plugin-development',
+        'dsh-badge',
+        'editing-cordis-compositions',
+      ])
+      expect(cordisCatalog).not.toContain('project-only-catalog')
+
+      const loaded = await ctx.tools.execute({
+        callId: ToolCallId('preset-project-skill-load'),
+        name: 'skill',
+        arguments: { name: 'project-only-catalog' },
+        signal: new AbortController().signal,
+        agent: standard.agent,
+      })
+      expect(loaded.isError).toBe(false)
+      expect(JSON.stringify(loaded.content)).toContain('Project only catalog body.')
+    } finally {
+      await cordis.dispose()
+      await standard.dispose()
+      await rm(proj, { recursive: true, force: true })
     }
   })
 

@@ -1,0 +1,8 @@
+# Enable all skill sources so the project-skill catalog snapshot covers
+# model-only vs user-only filtering in `<available_skills>`.
+
+- id: tool-skill
+  name: '@deepseek-ai/dsh-tool-skill'
+  config:
+    catalogSources:
+      - '*'

@@ -196,12 +196,20 @@ describe('FileSystemSkillProvider', () => {
     await writeSkill(join(home, '.dsh/skills/.system'), 'hidden-system', 'hidden system')
 
     const bundled = await tempDir('skill-bundled')
+    const bundledExtra = await tempDir('skill-bundled-extra')
     await writeSkill(bundled, 'bundled-only', 'bundled skill')
     await writeSkill(bundled, 'same', 'bundled skill')
-    const ctx = await setupLocal(home, { customSkillDirs: [custom], bundledSkillDir: bundled })
+    await writeSkill(bundledExtra, 'bundled-extra', 'extra bundled skill')
+    await writeSkill(bundledExtra, 'bundled-only', 'shadowed extra bundled skill')
+    const ctx = await setupLocal(home, {
+      customSkillDirs: [custom],
+      bundledSkillDir: bundled,
+      bundledSkillDirs: [bundledExtra, bundled],
+    })
 
     const skills = await ctx.skills.list({ cwd: join(project, 'src') })
     expect(skills.map(skill => skill.name)).toEqual([
+      'bundled-extra',
       'bundled-only',
       'custom-only',
       'same',
@@ -210,8 +218,15 @@ describe('FileSystemSkillProvider', () => {
     expect(skills.find(skill => skill.name === 'same')?.description).toBe('project dsh skill')
     expect(skills.find(skill => skill.name === 'same')?.source).toBe('project-dsh')
     expect(skills.find(skill => skill.name === 'hidden-system')).toBeUndefined()
-    expect(skills.find(skill => skill.name === 'bundled-only')).toMatchObject({ source: 'bundled' })
+    expect(skills.find(skill => skill.name === 'bundled-only')).toMatchObject({
+      source: 'bundled',
+      description: 'bundled skill',
+    })
+    expect(skills.find(skill => skill.name === 'bundled-extra')).toMatchObject({ source: 'bundled' })
     expect((await ctx.skills.get('bundled-only'))?.content).toBe('Use the skill.')
+
+    await expect(ctx.plugin(SkillFileSystem, { bundledSkillDirs: ['  '], watch: false }))
+      .rejects.toThrow('bundledSkillDirs entries must be non-empty strings')
 
     const noGit = await tempDir('skill-no-git')
     await writeSkill(join(noGit, '.dsh/skills'), 'fallback-root', 'Fallback root')

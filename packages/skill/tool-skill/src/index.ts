@@ -25,6 +25,8 @@ export const name = 'tool-skill'
 export const inject = ['agents', 'tools', 'skills']
 
 const DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH = 500
+const DEFAULT_CATALOG_SOURCES: readonly string[] = ['bundled', 'runtime']
+const ALL_CATALOG_SOURCES = '*'
 /**
  * Durable provider and item records for one published session skill catalog. The catalog is a
  * `catalog`-form context, so it records the entries it published beside the
@@ -61,11 +63,17 @@ function catalogSourceEntries(
 export interface Config {
   /** Maximum normalized description length rendered in the session catalog; minimum 3. */
   catalogDescriptionMaxLength?: number
+  /**
+   * Skill sources advertised in the session `<available_skills>` catalog (`'*'`
+   * includes every source). Defaults to `['bundled', 'runtime']`.
+   */
+  catalogSources?: string[]
 }
 
 /** Validate and default the model-facing skill catalog configuration. */
 export const Config: z<Config> = z.object({
   catalogDescriptionMaxLength: z.number().default(DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH),
+  catalogSources: z.array(z.string().min(1)).default([...DEFAULT_CATALOG_SOURCES]),
 })
 
 /**
@@ -77,12 +85,13 @@ export const Config: z<Config> = z.object({
 export function apply(ctx: Context, config: Config = {}): void {
   const catalogDescriptionMaxLength = config.catalogDescriptionMaxLength ?? DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH
   assertPositiveInteger('catalogDescriptionMaxLength', catalogDescriptionMaxLength, 3)
+  const catalogSources = resolveCatalogSources(config.catalogSources)
 
   const skillTool = defineTool({
     name: 'skill',
-    description: 'Load the full instructions for an available skill. Call this with the exact skill name from the session skill catalog before acting on a task that names or clearly matches that skill.',
+    description: 'Load the full instructions for an available skill. Call this with the exact skill name from the session skill catalog, or with a skill name explicitly mentioned or requested by the user, before acting on that task.',
     parameters: {
-      name: { type: 'string', required: true, description: 'The exact skill name from the available skills list.' },
+      name: { type: 'string', required: true, description: 'The exact skill name from the available skills catalog or explicitly named by the user.' },
     },
     output: {
       schema: {
@@ -223,7 +232,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       : { skills: [], complete: true }
     signal.throwIfAborted()
     if (!snapshot.complete) return decision
-    const skills = snapshot.skills.filter(isModelInvocable)
+    const skills = snapshot.skills
+      .filter(isModelInvocable)
+      .filter(skill => isCatalogSource(skill.source, catalogSources))
     const entries = catalogSourceEntries(skills, catalogDescriptionMaxLength)
     const digest = digestCatalogEntries(entries)
     const history = catalogHistory(agent)
@@ -279,7 +290,7 @@ function renderCatalogMessage(entries: SkillCatalogSource['entries']): UserMessa
 function renderCatalogUpdate(entries: SkillCatalogSource['entries']): UserMessage {
   const availability = entries.length === 0
     ? [
-      'No skills are currently available through the `skill` tool. Do not use names from earlier skill catalogs.',
+      'No cataloged skills are currently listed in the session catalog. Do not use names from earlier skill catalogs unless the user explicitly names a skill.',
       'A user may still invoke a skill directly; its <skill_content> block then appears in this conversation. Follow it, and do not call the `skill` tool for it.',
     ]
     : [
@@ -397,6 +408,21 @@ function assertPositiveInteger(name: string, value: number, minimum = 1): void {
   if (!Number.isInteger(value) || value < minimum) {
     throw new Error(`tool-skill: ${name} must be an integer greater than or equal to ${minimum}`)
   }
+}
+
+function resolveCatalogSources(sources: readonly string[] | undefined): ReadonlySet<string> | undefined {
+  if (sources === undefined) return new Set(DEFAULT_CATALOG_SOURCES)
+  for (const source of sources) {
+    if (source.trim().length === 0) {
+      throw new Error('tool-skill: catalogSources entries must be non-empty strings')
+    }
+  }
+  if (sources.includes(ALL_CATALOG_SOURCES)) return undefined
+  return new Set(sources)
+}
+
+function isCatalogSource(source: string, allowed: ReadonlySet<string> | undefined): boolean {
+  return allowed === undefined || allowed.has(source)
 }
 
 /**

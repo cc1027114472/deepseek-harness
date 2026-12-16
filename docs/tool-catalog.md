@@ -1548,7 +1548,7 @@ A fixed foreground workflow starts one fresh structured child per round; the mod
 
 ### `skill`
 
-Load the full instructions for an available skill. Call this with the exact skill name from the session skill catalog before acting on a task that names or clearly matches that skill.
+Load the full instructions for an available skill. Call this with the exact skill name from the session skill catalog, or with a skill name explicitly mentioned or requested by the user, before acting on that task.
 
 ```json
 {
@@ -1556,7 +1556,7 @@ Load the full instructions for an available skill. Call this with the exact skil
   "properties": {
     "name": {
       "type": "string",
-      "description": "The exact skill name from the available skills list."
+      "description": "The exact skill name from the available skills catalog or explicitly named by the user."
     }
   },
   "required": [

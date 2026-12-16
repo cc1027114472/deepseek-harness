@@ -236,7 +236,10 @@ describe('dsh-tool-skill', () => {
 
   it('injects a stable durable name-and-description catalog at the first step', async () => {
     const home = await tempDir('tool-catalog')
-    const ctx = await setup(home, { catalogDescriptionMaxLength: 50 })
+    const ctx = await setup(home, {
+      catalogDescriptionMaxLength: 50,
+      catalogSources: ['runtime', 'secret-source'],
+    })
     ctx.skills.register({
       name: 'z-skill',
       description: 'Long   description '.repeat(5),
@@ -514,7 +517,7 @@ describe('dsh-tool-skill', () => {
 
     const removal = catalogMessages(session)[2]
     if (removal?.type !== 'user/message') throw new Error('expected catalog removal')
-    expect(JSON.stringify(removal.data.content)).toContain('No skills are currently available')
+    expect(JSON.stringify(removal.data.content)).toContain('No cataloged skills are currently listed in the session catalog')
     expect(JSON.stringify(removal.data.content)).not.toContain('first-skill')
     expect(JSON.stringify(removal.data.content)).not.toContain('second-skill')
 
@@ -659,7 +662,7 @@ describe('dsh-tool-skill', () => {
     const home = await tempDir('tool-body-refresh')
     const root = join(home, '.dsh/skills')
     await writeSkill(root, 'body-skill', 'Stable description', 'First body.')
-    const ctx = await setup(home)
+    const ctx = await setup(home, { catalogSources: ['*'] })
     const session = Session.create(SessionId('body-refresh'))
     const agent = sessionAgent(session)
     openMessageTurn(session)
@@ -683,7 +686,7 @@ describe('dsh-tool-skill', () => {
 
   it('resolves the layered registry as the calling agent sees it', async () => {
     const home = await tempDir('tool-scoped-layer')
-    const ctx = await setup(home)
+    const ctx = await setup(home, { catalogSources: ['*'] })
     const { agent, scope } = await mintAgentScope(ctx, '/workspace/scoped')
     const scopedSkills = scope.ctx.get('skills')
     if (scopedSkills === undefined) throw new Error('skills service missing')
@@ -1013,6 +1016,12 @@ describe('user-explicit invocation injection', () => {
     await writePolicySkill(skillsRoot, 'shared-skill', 'Ordinary skill', '', 'Shared instructions.')
     await writePolicySkill(skillsRoot, 'model-only-skill', 'Model only', 'user-invocable: false', 'Model-only instructions.')
     const ctx = await setup(home)
+    ctx.skills.register({
+      name: 'catalog-runtime-skill',
+      description: 'Runtime catalog skill',
+      source: 'runtime',
+      content: 'Runtime instructions.',
+    })
     return { ctx, agent: agentForCwd(home) }
   }
 
@@ -1130,14 +1139,14 @@ describe('user-explicit invocation injection', () => {
     ctx.skills.register({
       name: 'browser-tool',
       description: 'Browser automation CLI for AI agents. Use when user needs web interaction. Triggers include "open site", "click button".',
-      source: 'local',
+      source: 'runtime',
       path: '/test/browser',
       content: '',
     })
     ctx.skills.register({
       name: 'doc-pruner',
       description: '软著使用手册精简提炼与合规优化专用技能。用于批量或单个处理超大软著使用手册 Word。触发词：「软著精简」「手册压缩」。',
-      source: 'local',
+      source: 'runtime',
       path: '/test/doc',
       content: '',
     })
@@ -1149,5 +1158,169 @@ describe('user-explicit invocation injection', () => {
 
     expect(content).toContain('- `browser-tool`: Browser automation CLI for AI agents. Use when user needs web interaction. Triggers include "open site", "click button".')
     expect(content).toContain('- `doc-pruner`: 软著使用手册精简提炼与合规优化专用技能。用于批量或单个处理超大软著使用手册 Word。触发词：「软著精简」「手册压缩」。')
+  })
+
+  it('defaults the session catalog to bundled and runtime skills while keeping project and user skills loadable on demand', async () => {
+    const home = await tempDir('tool-default-catalog-sources')
+    const project = await tempDir('tool-default-catalog-project')
+    const bundled = await tempDir('tool-default-catalog-bundled')
+    const custom = await tempDir('tool-default-catalog-custom')
+    await mkdir(join(project, '.git'), { recursive: true })
+    await writeSkill(join(project, '.dsh/skills'), 'project-dsh-skill', 'Project DSH skill', 'Project DSH body.')
+    await writeSkill(join(project, '.agents/skills'), 'project-agents-skill', 'Project agents skill', 'Project agents body.')
+    await writeSkill(join(home, '.dsh/skills'), 'user-dsh-skill', 'User DSH skill', 'User DSH body.')
+    await writeSkill(join(home, '.agents/skills'), 'user-agents-skill', 'User agents skill', 'User agents body.')
+    await writeSkill(custom, 'custom-skill', 'Custom skill', 'Custom body.')
+    await writeSkill(bundled, 'bundled-skill', 'Bundled skill', 'Bundled body.')
+
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(SkillRegistry)
+    await ctx.plugin(SkillFileSystem, {
+      dshHome: join(home, '.dsh'),
+      agentsHome: join(home, '.agents'),
+      customSkillDirs: [custom],
+      bundledSkillDir: bundled,
+      watch: false,
+    })
+    await ctx.plugin(toolSkill)
+    ctx.skills.register({
+      name: 'runtime-skill',
+      description: 'Runtime skill',
+      source: 'runtime',
+      content: 'Runtime body.',
+    })
+
+    let dynamicExternal = false
+    let invalidateExternal = (): void => {}
+    ctx.skills.registerProvider((control) => {
+      invalidateExternal = control.invalidate
+      return {
+        name: 'dynamic-external',
+        async list() {
+          if (!dynamicExternal) return []
+          return [{
+            name: 'late-project-skill',
+            description: 'Late project skill',
+            invocation: { modelInvocable: true, userInvocable: true },
+            provider: 'dynamic-external',
+            source: 'project-dsh',
+            rank: 100,
+            locator: 'late-project-skill',
+          }]
+        },
+        async get(candidate) {
+          return {
+            ...candidate,
+            content: 'Late project body.',
+          }
+        },
+      }
+    })
+
+    const session = Session.create(SessionId('default-catalog-sources'))
+    const agent = sessionAgent(session, 'default-catalog-agent')
+    openMessageTurn(session)
+    // Align header cwd so pre-step and skill tool look up project skills under `project`.
+    const projectAgent: Agent = {
+      ...agent,
+      session: Session.create(SessionId('default-catalog-project-agent'), [], {
+        version: SESSION_FORMAT_VERSION,
+        id: SessionId('default-catalog-project-agent'),
+        createdAt: 0,
+        cwd: project,
+        isSeeded: false,
+      }),
+    }
+    openMessageTurn(projectAgent.session)
+    await fireStep(ctx, projectAgent, 1, 1)
+
+    const initialCatalog = catalogMessages(projectAgent.session)
+    expect(initialCatalog).toHaveLength(1)
+    const initialSource = initialCatalog[0]?.data.source
+    if (initialSource?.kind !== 'skill-catalog') throw new Error('expected skill-catalog source')
+    const initialEntries = initialSource.entries.map(entry => entry.name)
+    expect(initialEntries).toEqual(['bundled-skill', 'runtime-skill'])
+
+    // External skill additions or description changes outside `catalogSources` do not emit catalog updates.
+    dynamicExternal = true
+    invalidateExternal()
+    await writeSkill(join(project, '.agents/skills'), 'project-agents-skill', 'Updated description', 'Updated project agents body.')
+    await fireStep(ctx, projectAgent, 1, 2)
+    expect(catalogMessages(projectAgent.session)).toHaveLength(1)
+
+    // External skills remain directly loadable by name through the `skill` tool and `/name` gesture.
+    const loadedProject = await ctx.tools.execute({
+      signal: testToolSignal,
+      callId: ToolCallId('load-project-agents'),
+      name: 'skill',
+      arguments: { name: 'project-agents-skill' },
+      agent: projectAgent,
+    })
+    expect(loadedProject.isError).toBe(false)
+    expect(JSON.stringify(loadedProject.content)).toContain('Updated project agents body.')
+
+    const loadedUser = await ctx.tools.execute({
+      signal: testToolSignal,
+      callId: ToolCallId('load-user-agents'),
+      name: 'skill',
+      arguments: { name: 'user-agents-skill' },
+      agent: projectAgent,
+    })
+    expect(loadedUser.isError).toBe(false)
+    expect(JSON.stringify(loadedUser.content)).toContain('User agents body.')
+
+    const gestureDecision = await proposeStep(ctx, projectAgent, [gesture('/late-project-skill run')])
+    if (gestureDecision.kind !== 'enter') throw new Error('expected enter')
+    expect(gestureDecision.messages.some(message =>
+      (message.source as { kind?: string; name?: string }).kind === 'skill-invocation'
+      && (message.source as { name?: string }).name === 'late-project-skill')).toBe(true)
+  })
+
+  it('omits the initial catalog completely when only project or user skills exist, while loading by name works', async () => {
+    const home = await tempDir('tool-no-internal-home')
+    const project = await tempDir('tool-no-internal-project')
+    await mkdir(join(project, '.git'), { recursive: true })
+    await writeSkill(join(project, '.agents/skills'), 'only-project-skill', 'Only project', 'Only project body.')
+    const ctx = await setup(home)
+
+    const prefix = await composePrefix(ctx, project)
+    expect(prefix).toEqual([])
+
+    const loaded = await ctx.tools.execute({
+      signal: testToolSignal,
+      callId: ToolCallId('load-only-project'),
+      name: 'skill',
+      arguments: { name: 'only-project-skill' },
+      agent: agentForCwd(project),
+    })
+    expect(loaded.isError).toBe(false)
+    expect(JSON.stringify(loaded.content)).toContain('Only project body.')
+  })
+
+  it('supports empty and custom catalogSources and rejects invalid entries', async () => {
+    const home = await tempDir('tool-custom-catalog-sources')
+    const ctxEmpty = await setup(home, { catalogSources: [] })
+    ctxEmpty.skills.register({ name: 'runtime-skill', description: 'Runtime', source: 'runtime', content: 'Body.' })
+    expect(await composePrefix(ctxEmpty, '/workspace')).toEqual([])
+
+    const loaded = await ctxEmpty.tools.execute({
+      signal: testToolSignal,
+      callId: ToolCallId('load-empty-catalog-skill'),
+      name: 'skill',
+      arguments: { name: 'runtime-skill' },
+    })
+    expect(loaded.isError).toBe(false)
+    expect(JSON.stringify(loaded.content)).toContain('Body.')
+
+    const ctxBad = new Context()
+    await ctxBad.plugin(SystemPrompt)
+    await ctxBad.plugin(ToolRuntime)
+    await ctxBad.plugin(AgentRegistry)
+    await ctxBad.plugin(SkillRegistry)
+    await expect(ctxBad.plugin(toolSkill, { catalogSources: ['  '] }))
+      .rejects.toThrow('catalogSources entries must be non-empty strings')
   })
 })
