@@ -1873,7 +1873,7 @@ describe('plugin registration and config', () => {
     ])
   })
 
-  it('defaults an adapter-supplied catalog entry to text input', async () => {
+  it('defaults an adapter-supplied catalog entry to text and image input', async () => {
     const connection = resolveAdapterOptions({ models: [] })
     const adapter = new DeepSeekAdapter({
       options: () => ({ ...connection, models: [{ id: 'adapter-model' }] }),
@@ -1885,7 +1885,7 @@ describe('plugin registration and config', () => {
       provider: 'deepseek-official',
       id: 'adapter-model',
       name: 'adapter-model',
-      inputModalities: ['text'],
+      inputModalities: ['text', 'image'],
     }])
   })
 
@@ -1906,7 +1906,7 @@ describe('plugin registration and config', () => {
       ],
     })
     await expect(ctx.llm.listModels('deepseek-official')).resolves.toEqual([
-      { provider: 'deepseek-official', id: 'private-fast', name: 'private-fast', inputModalities: ['text'] },
+      { provider: 'deepseek-official', id: 'private-fast', name: 'private-fast', inputModalities: ['text', 'image'] },
       { provider: 'deepseek-official', id: 'private-reasoner', name: 'Private Reasoner', description: 'Higher reasoning budget', inputModalities: ['text', 'image'] },
     ])
     await expect(ctx.llm.resolveModelInfo('deepseek-official', 'private-fast'))

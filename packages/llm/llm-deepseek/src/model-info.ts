@@ -48,7 +48,7 @@ export function catalogModelInfo(provider: string, model: DeepSeekCatalogModel):
     id: model.id,
     name: model.name ?? model.id,
     ...model.description === undefined ? {} : { description: model.description },
-    inputModalities: model.inputModalities ?? ['text'],
+    inputModalities: model.inputModalities ?? ['text', 'image'],
   }
 }
 

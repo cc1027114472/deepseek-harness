@@ -69,15 +69,14 @@ export const DEFAULT_MAX_TOKENS = 32_768
 
 /**
  * Modalities assumed for a model neither configuration nor the catalog
- * declares. Text is the floor every supported protocol certainly carries, so
- * this is the absence of a declaration rather than a guess at the endpoint:
- * nothing can interrogate a gateway for its modalities, and the two wrong
- * answers do not cost the same. Under-claiming refuses the image before it is
- * attached, naming the model. Over-claiming admits one the provider then
- * rejects mid-turn, after the message is durable, leaving the session
- * repeating a request that cannot succeed.
+ * declares. A newly added provider serves models that read an attached image
+ * unless its configuration says otherwise, so both modalities are claimed by
+ * default. Nothing can interrogate a gateway for its modalities, so this is a
+ * claim rather than a check: a model whose endpoint refuses images fails that
+ * request mid-turn, and narrowing the declaration — the model's own `input`, or
+ * this route's `defaultInput` — is the repair.
  */
-export const DEFAULT_INPUT: readonly PiAiModality[] = ['text']
+export const DEFAULT_INPUT: readonly PiAiModality[] = ['text', 'image']
 
 export type {
   PiAiCompatProfile,
