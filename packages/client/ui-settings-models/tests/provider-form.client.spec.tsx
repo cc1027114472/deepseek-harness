@@ -904,6 +904,8 @@ describe('hand-declared providers', () => {
     mountCard()
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     expect(fields()).toEqual([en.customRoute, en.customDisplayName, en.baseUrl, en.customApi, en.keyInput])
+    // Browser password managers must not prefill the creation card either.
+    expect(screen.getByLabelText(en.keyInput).getAttribute('autocomplete')).toBe('new-password')
     cleanup()
 
     // A shipped route's models each carry their own protocol, so its editor

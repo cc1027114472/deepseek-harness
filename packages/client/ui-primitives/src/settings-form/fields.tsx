@@ -139,7 +139,7 @@ export function SettingsSecretField(props: Pick<SettingsFieldProps, 'id' | 'labe
         id={props.id}
         className={css.input}
         type="password"
-        autoComplete="off"
+        autoComplete="new-password"
         value={props.text}
         disabled={props.disabled}
         onChange={(event) => { props.onEdit(event.target.value) }}

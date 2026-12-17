@@ -1224,6 +1224,9 @@ describe('ModelsSection', () => {
     // The configured credential shows as the stored placeholder.
     const editorKey = await screen.findByLabelText<HTMLInputElement>(en.keyInput)
     await waitFor(() => { expect(editorKey.placeholder).toBe(en.keyStored) })
+    // The browser must not autofill a saved login into the key field: the
+    // stored key is reported by the placeholder, never echoed as a value.
+    expect(editorKey.getAttribute('autocomplete')).toBe('new-password')
     // pi-ai carries Base URL too: the stored override shows as the value and
     // the effective profile endpoint as its placeholder source.
     fireEvent.click(screen.getByText(en.customized))
